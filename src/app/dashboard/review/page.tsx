@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FileCode2,
+  FilePlus2,
   Play,
   Upload,
   ClipboardPaste,
@@ -27,6 +28,16 @@ import { AIReviewFocus } from "@/lib/ai/types";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { Badge } from "@/components/ui/Badge";
+import { Modal } from "@/components/ui/Modal";
+import { Toast } from "@/components/ui/Toast";
+import {
+  EditorDraftSnapshot,
+  getDefaultFileName,
+  isDraftDirty,
+  parseSavedEditorDraft,
+  PersistedEditorDraft,
+  SAVED_EDITOR_DRAFT_KEY,
+} from "@/lib/editor/draftHelpers";
 import {
   Card,
   CardContent,
@@ -104,6 +115,17 @@ export default function NewCodeReviewPage() {
   );
   const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
 
+  // Local draft & session management (never overwrites saved Supabase submissions)
+  const [savedSnapshot, setSavedSnapshot] =
+    useState<EditorDraftSnapshot | null>(null);
+  const [savedDraftMeta, setSavedDraftMeta] =
+    useState<PersistedEditorDraft | null>(null);
+  const [confirmNewOpen, setConfirmNewOpen] = useState(false);
+  const [toast, setToast] = useState<{
+    type: "success" | "info" | "error";
+    message: string;
+  } | null>(null);
+
   // Client-side detail cache + AbortController to eliminate duplicate requests
   const submissionCacheRef = useRef<Map<string, PersistedSubmissionDetail>>(
     new Map()
@@ -118,12 +140,19 @@ export default function NewCodeReviewPage() {
     };
   }, []);
 
-  // Restore draft across dashboard navigation
+  // Restore saved localStorage draft (or active sessionStorage buffer) on mount
   useEffect(() => {
     try {
-      const raw = sessionStorage.getItem(DRAFT_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as {
+      const localSaved = parseSavedEditorDraft(
+        localStorage.getItem(SAVED_EDITOR_DRAFT_KEY)
+      );
+      if (localSaved) {
+        setSavedDraftMeta(localSaved);
+      }
+
+      const rawSession = sessionStorage.getItem(DRAFT_STORAGE_KEY);
+      if (rawSession) {
+        const parsed = JSON.parse(rawSession) as {
           language?: AnalysisLanguage;
           fileName?: string;
           code?: string;
@@ -140,6 +169,22 @@ export default function NewCodeReviewPage() {
         if (typeof parsed.code === "string") {
           setCode(parsed.code);
         }
+        if (localSaved) {
+          setSavedSnapshot({
+            language: localSaved.language,
+            fileName: localSaved.fileName,
+            code: localSaved.code,
+          });
+        }
+      } else if (localSaved) {
+        setLanguage(localSaved.language);
+        setFileName(localSaved.fileName);
+        setCode(localSaved.code);
+        setSavedSnapshot({
+          language: localSaved.language,
+          fileName: localSaved.fileName,
+          code: localSaved.code,
+        });
       }
     } catch {
       // Ignore storage errors
@@ -603,6 +648,106 @@ export default function NewCodeReviewPage() {
   );
 
   const descriptor = LANGUAGE_DESCRIPTORS[language];
+  const isDirty = isDraftDirty({ language, fileName, code }, savedSnapshot);
+
+  const performNewSession = useCallback(() => {
+    aiAbortRef.current?.abort();
+    const freshFileName = getDefaultFileName(language);
+    setCode("");
+    setFileName(freshFileName);
+    setUploadedFile(null);
+    setValidationError(null);
+    setAnalysisResult(null);
+    setPersisted(false);
+    setPersistenceNotice(null);
+    setActiveSubmissionId(null);
+    setAiReview(null);
+    setAiStatus("idle");
+    setAiErrorMessage(null);
+    setResultsTab("static");
+    setSavedSnapshot({ language, fileName: freshFileName, code: "" });
+    setConfirmNewOpen(false);
+    setToast({
+      type: "info",
+      message: `Started a fresh ${descriptor.label} session (${freshFileName}).`,
+    });
+  }, [language, descriptor.label]);
+
+  const handleRequestNewSession = useCallback(() => {
+    if (isDirty && code.trim().length > 0) {
+      setConfirmNewOpen(true);
+      return;
+    }
+    performNewSession();
+  }, [isDirty, code, performNewSession]);
+
+  const handleSaveDraft = useCallback(() => {
+    const savedAt = new Date().toISOString();
+    const draft: PersistedEditorDraft = {
+      language,
+      fileName: fileName.trim() || getDefaultFileName(language),
+      code,
+      savedAt,
+    };
+    try {
+      localStorage.setItem(SAVED_EDITOR_DRAFT_KEY, JSON.stringify(draft));
+      setSavedDraftMeta(draft);
+      setSavedSnapshot({
+        language: draft.language,
+        fileName: draft.fileName,
+        code: draft.code,
+      });
+      setToast({
+        type: "success",
+        message: `Saved local draft "${draft.fileName}". Existing Supabase reviews are unchanged.`,
+      });
+    } catch {
+      setToast({
+        type: "error",
+        message: "Unable to save draft to browser storage.",
+      });
+    }
+  }, [language, fileName, code]);
+
+  const handleRestoreDraft = useCallback(() => {
+    try {
+      const stored = parseSavedEditorDraft(
+        localStorage.getItem(SAVED_EDITOR_DRAFT_KEY)
+      );
+      if (!stored) {
+        setToast({ type: "info", message: "No saved local draft found." });
+        return;
+      }
+      setLanguage(stored.language);
+      setFileName(stored.fileName);
+      setCode(stored.code);
+      setUploadedFile(null);
+      setValidationError(null);
+      setSavedDraftMeta(stored);
+      setSavedSnapshot({
+        language: stored.language,
+        fileName: stored.fileName,
+        code: stored.code,
+      });
+      setToast({
+        type: "info",
+        message: `Restored saved draft "${stored.fileName}".`,
+      });
+    } catch {
+      setToast({
+        type: "error",
+        message: "Unable to restore saved draft from browser storage.",
+      });
+    }
+  }, []);
+
+  const handleFileRenamed = useCallback((nextName: string) => {
+    setFileName(nextName);
+    setToast({
+      type: "info",
+      message: `Renamed editor file to "${nextName}". Save draft to keep this change.`,
+    });
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -618,7 +763,18 @@ export default function NewCodeReviewPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            size="md"
+            disabled={isAnalyzing}
+            onClick={handleRequestNewSession}
+            title="Start a fresh code editing session"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+            New
+          </Button>
+
           <div className="w-48">
             <Select
               aria-label="Select programming language"
@@ -653,6 +809,14 @@ export default function NewCodeReviewPage() {
           </Button>
         </div>
       </div>
+
+      {toast && (
+        <Toast
+          type={toast.type}
+          message={toast.message}
+          onDismiss={() => setToast(null)}
+        />
+      )}
 
       {/* Mode Switcher & Active Metadata Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -726,7 +890,12 @@ export default function NewCodeReviewPage() {
             }}
             language={language}
             fileName={fileName}
-            onFileNameChange={setFileName}
+            onFileNameChange={handleFileRenamed}
+            onSaveDraft={handleSaveDraft}
+            onRestoreDraft={savedDraftMeta ? handleRestoreDraft : undefined}
+            isDirty={isDirty}
+            hasSavedDraft={Boolean(savedDraftMeta)}
+            lastSavedAt={savedDraftMeta?.savedAt ?? null}
             jumpToTarget={jumpToTarget}
             onLoadSample={() => {
               setCode(descriptor.sampleCode);
@@ -935,6 +1104,45 @@ export default function NewCodeReviewPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Confirm Discard Dialog for New Session */}
+      <Modal
+        open={confirmNewOpen}
+        onClose={() => setConfirmNewOpen(false)}
+        title="Start a new editing session?"
+        description="Your current editor buffer has unsaved changes. Starting a new session will clear the editor without affecting any previously saved Supabase submissions or AI reviews."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setConfirmNewOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={performNewSession}
+            >
+              Discard &amp; Start New
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-[#5E645F] dark:text-[#A0A5A1]">
+          Discard unsaved edits in{" "}
+          <span className="font-mono font-semibold text-[#111512] dark:text-[#F5F5F5]">
+            {fileName || getDefaultFileName(language)}
+          </span>{" "}
+          and reset to{" "}
+          <span className="font-mono text-[#4D6B00] dark:text-[#C6F52A]">
+            {getDefaultFileName(language)}
+          </span>
+          ?
+        </p>
+      </Modal>
     </div>
   );
 }
