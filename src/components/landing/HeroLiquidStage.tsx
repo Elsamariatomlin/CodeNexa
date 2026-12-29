@@ -4,7 +4,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { paintHeroTextures } from "@/components/landing/heroSurfaceTexture";
 
 const MAX_RIPPLES = 20;
-const RIPPLE_LIFETIME_SEC = 2.6;
+const RIPPLE_LIFETIME_SEC = 1.7;
+// Pixel radius of the custom magnifying-glass circular lens (aligned 1:1 with GLSL uniform)
+const LENS_RADIUS_PX = 68;
+const LENS_DIAMETER_PX = LENS_RADIUS_PX * 2;
+const INTERACTIVE_SELECTOR =
+  'a, button, input, select, textarea, label, [role="button"], [role="link"], [role="tab"], pre, code';
 
 const VERTEX_SHADER_SOURCE = `
 attribute vec2 a_position;
@@ -30,9 +35,11 @@ uniform float u_time;
 uniform vec2 u_cursor;
 uniform vec2 u_velocity;
 uniform float u_cursorStrength;
+uniform float u_lensStrength;
+uniform float u_lensRadius;
 uniform vec4 u_ripples[MAX_RIPPLES];
 
-// Convert UV into isotropic pixel-balanced coordinates so ripples stay circular
+// Convert UV into isotropic pixel-balanced coordinates so ripples & lens stay circular
 // even across tall hero + ProductShowcase containers
 vec2 toIsotropic(vec2 uv, vec2 res) {
   float refDim = max(min(res.x, res.y), 1.0);
@@ -51,18 +58,18 @@ float sampleHeight(vec2 p, vec2 res) {
     vec2 dir = speed > 0.0001 ? u_velocity / speed : vec2(1.0, 0.0);
     float along = dot(d, dir);
     vec2 perp = d - dir * along;
-    float stretch = 1.0 + min(speed * 8.0, 0.4);
+    float stretch = 1.0 + min(speed * 4.0, 0.14);
     vec2 warped = dir * (along / stretch) + perp;
 
     float r2 = dot(warped, warped);
-    float sigma = 0.088;
+    float sigma = 0.078;
     float s2 = sigma * sigma;
     float gauss = exp(-r2 / (2.0 * s2));
-    float meniscus = (1.0 - 0.55 * (r2 / s2)) * gauss;
-    h += meniscus * 0.021 * u_cursorStrength;
+    float meniscus = (1.0 - 0.50 * (r2 / s2)) * gauss;
+    h += meniscus * 0.006 * u_cursorStrength;
   }
 
-  // 2. Smoothly expanding damped circular capillary ripples
+  // 2. Smooth, restrained circular capillary ripples
   for (int i = 0; i < MAX_RIPPLES; i++) {
     vec4 rip = u_ripples[i];
     float strength = rip.w;
@@ -71,26 +78,26 @@ float sampleHeight(vec2 p, vec2 res) {
     }
 
     float age = u_time - rip.z;
-    if (age <= 0.0 || age >= 2.6) {
+    if (age <= 0.0 || age >= 1.7) {
       continue;
     }
 
     vec2 rp = toIsotropic(rip.xy, res);
     float dist = length(p - rp);
 
-    float waveSpeed = 0.32;
+    float waveSpeed = 0.22;
     float radius = age * waveSpeed;
     float band = dist - radius;
 
-    float width = 0.022 + age * 0.02;
+    float width = 0.018 + age * 0.012;
     float envelope = exp(-(band * band) / (2.0 * width * width));
 
-    float fadeIn = smoothstep(0.0, 0.06, age);
-    float fadeOut = exp(-age * 1.48) * (1.0 - smoothstep(2.0, 2.6, age));
-    float radialAtten = 1.0 / (1.0 + dist * 4.4);
+    float fadeIn = smoothstep(0.0, 0.08, age);
+    float fadeOut = exp(-age * 2.1) * (1.0 - smoothstep(1.25, 1.7, age));
+    float radialAtten = 1.0 / (1.0 + dist * 6.0);
 
-    float wave = cos(band * 56.0 - age * 5.0);
-    h += wave * envelope * fadeIn * fadeOut * radialAtten * strength * 0.016;
+    float wave = cos(band * 40.0 - age * 3.8);
+    h += wave * envelope * fadeIn * fadeOut * radialAtten * strength * 0.0045;
   }
 
   return h;
@@ -117,29 +124,47 @@ void main() {
   float gradMag = length(rawGrad);
   vec2 maskedGrad = rawGrad / (1.0 + gradMag * 0.88);
 
-  vec3 normal = normalize(vec3(-maskedGrad.x * 1.42, -maskedGrad.y * 1.42, 1.0));
+  vec3 normal = normalize(vec3(-maskedGrad.x * 0.95, -maskedGrad.y * 0.95, 1.0));
   float slope = length(normal.xy);
 
-  // Convert isotropic displacement cleanly back into UV space
-  vec2 refractUv = (normal.xy * refDim / max(u_resolution, vec2(1.0))) * 0.046;
+  // Delicate optical magnification inside the circular magnifying-glass lens
+  vec2 cp = toIsotropic(u_cursor, u_resolution);
+  vec2 fromCursor = p - cp;
+  float cursorDist = length(fromCursor);
+  float safeRadius = max(u_lensRadius, 0.001);
+  float lensMask = (1.0 - smoothstep(safeRadius * 0.72, safeRadius * 1.04, cursorDist)) * u_lensStrength;
+  float normDist = clamp(cursorDist / safeRadius, 0.0, 1.0);
+  float magProfile = (1.0 - normDist * normDist) * lensMask;
+  vec2 lensUvOffset = -(fromCursor * refDim / max(u_resolution, vec2(1.0))) * 0.026 * magProfile;
 
-  // Subtle chromatic dispersion proportional strictly to active liquid slope
-  vec2 uvR = clamp(v_uv + refractUv * 1.10, 0.001, 0.999);
-  vec2 uvG = clamp(v_uv + refractUv * 1.00, 0.001, 0.999);
-  vec2 uvB = clamp(v_uv + refractUv * 0.90, 0.001, 0.999);
+  // Convert isotropic liquid displacement cleanly back into UV space (~70% softer)
+  vec2 refractUv = (normal.xy * refDim / max(u_resolution, vec2(1.0))) * 0.014;
+  vec2 totalUvOffset = refractUv + lensUvOffset;
+
+  // Whisper-subtle chromatic dispersion strictly tied to gentle liquid slope
+  vec2 uvR = clamp(v_uv + totalUvOffset + refractUv * 0.04, 0.001, 0.999);
+  vec2 uvG = clamp(v_uv + totalUvOffset, 0.001, 0.999);
+  vec2 uvB = clamp(v_uv + totalUvOffset - refractUv * 0.04, 0.001, 0.999);
 
   vec3 refracted;
   refracted.r = texture2D(u_texture, uvR).r;
   refracted.g = texture2D(u_texture, uvG).g;
   refracted.b = texture2D(u_texture, uvB).b;
 
-  // Sample hidden secret message mask through the exact same liquid refraction UVs
+  // Sample hidden alphabet reveal mask aligned pixel-for-pixel with refraction UVs
   vec3 secretSample = texture2D(u_secretTexture, uvG).rgb;
-  vec2 cp = toIsotropic(u_cursor, u_resolution);
-  float cursorDist = length(p - cp);
-  float lensReveal = exp(-(cursorDist * cursorDist) / (2.0 * 0.16 * 0.16)) * u_cursorStrength;
-  float waveReveal = smoothstep(0.015, 0.16, slope) * 0.72;
-  float secretReveal = clamp(lensReveal * 0.62 + waveReveal * 0.45, 0.0, 0.78) * edgeMask;
+  // Soft refined glow around larger 22-36px revealed glyphs inside the lens
+  vec2 glowStep = vec2(2.6) / max(u_resolution, vec2(1.0));
+  vec3 secretBlur = (
+    texture2D(u_secretTexture, clamp(uvG + vec2(glowStep.x, 0.0), 0.001, 0.999)).rgb +
+    texture2D(u_secretTexture, clamp(uvG - vec2(glowStep.x, 0.0), 0.001, 0.999)).rgb +
+    texture2D(u_secretTexture, clamp(uvG + vec2(0.0, glowStep.y), 0.001, 0.999)).rgb +
+    texture2D(u_secretTexture, clamp(uvG - vec2(0.0, glowStep.y), 0.001, 0.999)).rgb
+  ) * 0.25;
+
+  // Keep letters outside the lens very dark; reveal crisply inside the circular lens
+  float waveReveal = smoothstep(0.03, 0.18, slope) * 0.22;
+  float letterReveal = clamp(lensMask * 1.2 + waveReveal, 0.0, 1.0) * edgeMask;
 
   // 3D liquid-glass specular & Fresnel lighting (strictly 0 when calm)
   float activity = smoothstep(0.002, 0.14, slope);
@@ -158,15 +183,22 @@ void main() {
   vec3 whiteSpec = vec3(0.96, 0.96, 0.96);
   vec3 limeTint = vec3(0.776, 0.961, 0.165); // #C6F52A
 
-  float depthShade = clamp(h0 * 1.5, -0.018, 0.024) * edgeMask;
+  float depthShade = clamp(h0 * 0.85, -0.006, 0.008) * edgeMask;
   vec3 color = refracted + depthShade;
 
-  // Gently illuminate secret message letters when explored by the liquid lens / ripples
-  color += secretSample * secretReveal * 0.75;
+  // Subtle ambient glass wash inside the circular lens
+  color += limeTint * lensMask * 0.032 * edgeMask;
 
-  color += whiteSpec * specKey * 0.15 * activity;
-  color += limeTint * specRim * 0.12 * activity;
-  color += mix(whiteSpec, limeTint, 0.55) * fresnel * 0.14 * activity;
+  // Illuminate hidden letters inside the lens with clear CodeNexa lime glow
+  color += (secretSample * 1.05 + secretBlur * 0.48) * letterReveal;
+
+  // Subtle optical bevel highlight on the very edge of the circular glass lens
+  float lensRing = exp(-pow((cursorDist - safeRadius) / (safeRadius * 0.045), 2.0)) * u_lensStrength * edgeMask;
+  color += mix(whiteSpec, limeTint, 0.65) * lensRing * 0.08;
+
+  color += whiteSpec * specKey * 0.07 * activity;
+  color += limeTint * specRim * 0.06 * activity;
+  color += mix(whiteSpec, limeTint, 0.55) * fresnel * 0.06 * activity;
 
   vec3 bgBase = vec3(8.0 / 255.0, 10.0 / 255.0, 9.0 / 255.0);
   color = mix(bgBase, color, smoothstep(0.0, 0.05, v_uv.y));
@@ -221,6 +253,7 @@ export function HeroLiquidStage({
 }: HeroLiquidStageProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lensRef = useRef<HTMLDivElement | null>(null);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
@@ -243,6 +276,7 @@ export function HeroLiquidStage({
 
     const container = containerRef.current;
     const canvas = canvasRef.current;
+    const lensEl = lensRef.current;
     if (!container || !canvas) return;
 
     const gl = canvas.getContext("webgl", {
@@ -311,7 +345,6 @@ export function HeroLiquidStage({
     gl.enableVertexAttribArray(positionLocation);
     gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
 
-    // Offscreen surface + secret-alphabet canvases
     const baseTextureCanvas = document.createElement("canvas");
     const secretTextureCanvas = document.createElement("canvas");
 
@@ -327,17 +360,29 @@ export function HeroLiquidStage({
     const uCursor = gl.getUniformLocation(program, "u_cursor");
     const uVelocity = gl.getUniformLocation(program, "u_velocity");
     const uCursorStrength = gl.getUniformLocation(program, "u_cursorStrength");
+    const uLensStrength = gl.getUniformLocation(program, "u_lensStrength");
+    const uLensRadius = gl.getUniformLocation(program, "u_lensRadius");
     const uRipples = gl.getUniformLocation(program, "u_ripples");
 
     gl.uniform1i(uTexture, 0);
     gl.uniform1i(uSecretTexture, 1);
+
+    const finePointerQuery = window.matchMedia(
+      "(hover: hover) and (pointer: fine)"
+    );
 
     let rafId: number | null = null;
     let isDisposed = false;
     let isVisible = true;
     const startEpoch = performance.now();
 
+    let stageWidth = 1;
+    let stageHeight = 1;
     let pointerInside = false;
+    let isTouchActive = false;
+    let overInteractive = false;
+    let cursorHiddenApplied = false;
+
     let targetX = 0.5;
     let targetY = 0.5;
     let currentX = 0.5;
@@ -345,6 +390,7 @@ export function HeroLiquidStage({
     let velX = 0;
     let velY = 0;
     let cursorStrength = 0;
+    let lensStrength = 0;
     let lastMoveTime = -10;
     let lastRippleX = -10;
     let lastRippleY = -10;
@@ -360,6 +406,29 @@ export function HeroLiquidStage({
     let rippleIndex = 0;
 
     const getElapsedSec = () => (performance.now() - startEpoch) * 0.001;
+
+    const syncCursorVisibility = (shouldHideNative: boolean) => {
+      const next = shouldHideNative && finePointerQuery.matches;
+      if (next !== cursorHiddenApplied) {
+        cursorHiddenApplied = next;
+        container.style.cursor = next ? "none" : "";
+      }
+    };
+
+    // Update magnifying-glass DOM lens directly without triggering React re-renders
+    const updateLensElement = () => {
+      if (!lensEl) return;
+      const cssX = currentX * stageWidth;
+      const cssY = (1 - currentY) * stageHeight;
+      const visualOpacity =
+        isTouchActive || !finePointerQuery.matches
+          ? 0
+          : Math.min(1, lensStrength * 1.05);
+      const scale = 0.9 + visualOpacity * 0.1;
+
+      lensEl.style.transform = `translate3d(${cssX.toFixed(1)}px, ${cssY.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
+      lensEl.style.opacity = visualOpacity.toFixed(3);
+    };
 
     const spawnRipple = (
       x: number,
@@ -386,6 +455,7 @@ export function HeroLiquidStage({
       gl.uniform2f(uCursor, currentX, currentY);
       gl.uniform2f(uVelocity, velX, velY);
       gl.uniform1f(uCursorStrength, cursorStrength);
+      gl.uniform1f(uLensStrength, lensStrength);
 
       for (let i = 0; i < MAX_RIPPLES; i++) {
         const slot = ripples[i];
@@ -399,25 +469,30 @@ export function HeroLiquidStage({
 
       gl.uniform4fv(uRipples, rippleUniformData);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
+      updateLensElement();
     };
 
     const resizeCanvas = () => {
       if (isDisposed || gl.isContextLost()) return;
       const rect = container.getBoundingClientRect();
-      const cssWidth = Math.max(1, Math.round(rect.width));
-      const cssHeight = Math.max(1, Math.round(rect.height));
+      stageWidth = Math.max(1, Math.round(rect.width));
+      stageHeight = Math.max(1, Math.round(rect.height));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
-      canvas.width = Math.round(cssWidth * dpr);
-      canvas.height = Math.round(cssHeight * dpr);
+      canvas.width = Math.round(stageWidth * dpr);
+      canvas.height = Math.round(stageHeight * dpr);
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(uResolution, canvas.width, canvas.height);
+
+      // Keep shader circular reveal radius aligned 1:1 with the DOM magnifying glass bezel
+      const refDim = Math.max(Math.min(canvas.width, canvas.height), 1);
+      gl.uniform1f(uLensRadius, (LENS_RADIUS_PX * dpr) / refDim);
 
       paintHeroTextures({
         baseCanvas: baseTextureCanvas,
         secretCanvas: secretTextureCanvas,
-        cssWidth,
-        cssHeight,
+        cssWidth: stageWidth,
+        cssHeight: stageHeight,
         dpr,
       });
 
@@ -456,7 +531,7 @@ export function HeroLiquidStage({
       lastTickMs = nowMs;
       const nowSec = (nowMs - startEpoch) * 0.001;
 
-      const followRate = 1 - Math.exp(-11.5 * dt);
+      const followRate = 1 - Math.exp(-12.5 * dt);
       const prevX = currentX;
       const prevY = currentY;
       currentX += (targetX - currentX) * followRate;
@@ -468,29 +543,38 @@ export function HeroLiquidStage({
       velX += (instVelX * 0.14 - velX) * velBlend;
       velY += (instVelY * 0.14 - velY) * velBlend;
 
+      // Liquid water droplet gently settles when cursor stops moving
       const timeSinceMove = nowSec - lastMoveTime;
-      const targetStrength =
-        pointerInside && timeSinceMove < 0.85
+      const targetLiquid =
+        pointerInside && timeSinceMove < 0.5
           ? 1.0
           : pointerInside
-          ? Math.max(0.0, 1.0 - (timeSinceMove - 0.85) * 0.9)
+          ? Math.max(0.0, 1.0 - (timeSinceMove - 0.5) * 1.4)
           : 0.0;
-
-      const strengthRate = 1 - Math.exp(-(pointerInside ? 7.5 : 4.2) * dt);
-      cursorStrength += (targetStrength - cursorStrength) * strengthRate;
+      const liquidRate = 1 - Math.exp(-(pointerInside ? 6.0 : 5.0) * dt);
+      cursorStrength += (targetLiquid - cursorStrength) * liquidRate;
       if (cursorStrength < 0.0004) cursorStrength = 0;
+
+      // Magnifying glass reveal stays lit while hovering hero background so hidden letters
+      // can be calmly read, then smoothly fades back into darkness on leave / interactive hover
+      const targetLens =
+        pointerInside && !overInteractive ? 1.0 : pointerInside && isTouchActive ? 0.85 : 0.0;
+      const lensRate = 1 - Math.exp(-(targetLens > lensStrength ? 9.5 : 4.6) * dt);
+      lensStrength += (targetLens - lensStrength) * lensRate;
+      if (lensStrength < 0.001 && targetLens === 0) lensStrength = 0;
 
       renderFrame(nowSec);
 
       const hasActiveRipple = ripples.some(
         (r) => r.strength > 0 && nowSec - r.startTime < RIPPLE_LIFETIME_SEC
       );
-      const isMoving =
-        Math.hypot(targetX - currentX, targetY - currentY) > 0.0008 ||
+      const isSettling =
+        Math.hypot(targetX - currentX, targetY - currentY) > 0.0006 ||
         Math.hypot(velX, velY) > 0.0008 ||
-        cursorStrength > 0.0005;
+        cursorStrength > 0.0005 ||
+        Math.abs(targetLens - lensStrength) > 0.002;
 
-      if (hasActiveRipple || isMoving) {
+      if (hasActiveRipple || isSettling) {
         rafId = window.requestAnimationFrame(tick);
       }
     };
@@ -502,14 +586,24 @@ export function HeroLiquidStage({
       }
     };
 
+    const checkInteractiveTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof Element)) return false;
+      return Boolean(target.closest(INTERACTIVE_SELECTOR));
+    };
+
     const updatePointer = (
       clientX: number,
       clientY: number,
+      target: EventTarget | null,
       forceRipple = false,
-      rippleBoost = 1.0
+      rippleBoost = 1.0,
+      fromTouch = false
     ) => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+
+      stageWidth = Math.max(1, rect.width);
+      stageHeight = Math.max(1, rect.height);
 
       const nx = Math.min(Math.max((clientX - rect.left) / rect.width, 0), 1);
       const ny = Math.min(
@@ -518,6 +612,9 @@ export function HeroLiquidStage({
       );
 
       const nowSec = getElapsedSec();
+      isTouchActive = fromTouch;
+      overInteractive = !fromTouch && checkInteractiveTarget(target);
+      syncCursorVisibility(!fromTouch && !overInteractive);
 
       if (!pointerInside) {
         currentX = nx;
@@ -532,11 +629,11 @@ export function HeroLiquidStage({
       const movedDist = Math.hypot(nx - lastRippleX, ny - lastRippleY);
       const sinceLastRipple = nowSec - lastRippleTime;
 
-      if (forceRipple || (movedDist > 0.036 && sinceLastRipple > 0.08)) {
-        const speedFactor = Math.min(movedDist * 8.5, 1.0);
+      if (forceRipple || (movedDist > 0.05 && sinceLastRipple > 0.14)) {
+        const speedFactor = Math.min(movedDist * 6.5, 1.0);
         const strength = forceRipple
-          ? 0.92 * rippleBoost
-          : (0.35 + speedFactor * 0.48) * rippleBoost;
+          ? 0.55 * rippleBoost
+          : (0.22 + speedFactor * 0.28) * rippleBoost;
         spawnRipple(nx, ny, strength, nowSec);
       }
 
@@ -545,33 +642,37 @@ export function HeroLiquidStage({
 
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === "touch") return;
-      updatePointer(e.clientX, e.clientY, false, 1.0);
+      updatePointer(e.clientX, e.clientY, e.target, false, 1.0, false);
     };
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType === "touch") return;
-      updatePointer(e.clientX, e.clientY, true, 1.1);
+      updatePointer(e.clientX, e.clientY, e.target, true, 1.1, false);
     };
 
     const onPointerLeave = () => {
       pointerInside = false;
+      overInteractive = false;
+      isTouchActive = false;
+      syncCursorVisibility(false);
       ensureAnimating();
     };
 
     const onTouchStart = (e: TouchEvent) => {
       const touch = e.touches[0];
       if (!touch) return;
-      updatePointer(touch.clientX, touch.clientY, true, 1.0);
+      updatePointer(touch.clientX, touch.clientY, e.target, true, 1.0, true);
     };
 
     const onTouchMove = (e: TouchEvent) => {
       const touch = e.touches[0];
       if (!touch) return;
-      updatePointer(touch.clientX, touch.clientY, false, 0.85);
+      updatePointer(touch.clientX, touch.clientY, e.target, false, 0.85, true);
     };
 
     const onTouchEnd = () => {
       pointerInside = false;
+      isTouchActive = false;
       ensureAnimating();
     };
 
@@ -581,6 +682,7 @@ export function HeroLiquidStage({
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
+      syncCursorVisibility(false);
       setWebglFailed(true);
     };
 
@@ -615,6 +717,7 @@ export function HeroLiquidStage({
 
     return () => {
       isDisposed = true;
+      syncCursorVisibility(false);
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
       }
@@ -664,6 +767,93 @@ export function HeroLiquidStage({
 
       {/* Hero foreground typography, buttons, and ProductShowcase remain sharp & interactive */}
       <div className="relative z-10">{children}</div>
+
+      {/* Custom editorial magnifying-glass cursor (DOM-ref driven, zero React re-renders) */}
+      {!showFallback && (
+        <div
+          ref={lensRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-0 z-20 hidden will-change-transform md:block"
+          style={{
+            width: `${LENS_DIAMETER_PX}px`,
+            height: `${LENS_DIAMETER_PX}px`,
+            marginLeft: `-${LENS_RADIUS_PX}px`,
+            marginTop: `-${LENS_RADIUS_PX}px`,
+            opacity: 0,
+            transform: "translate3d(-999px, -999px, 0)",
+          }}
+        >
+          <svg
+            width={LENS_DIAMETER_PX + 42}
+            height={LENS_DIAMETER_PX + 42}
+            viewBox="0 0 178 178"
+            fill="none"
+            className="overflow-visible"
+          >
+            {/* Subtle outer lime ambient ring */}
+            <circle
+              cx="68"
+              cy="68"
+              r="67"
+              stroke="rgba(198, 245, 42, 0.55)"
+              strokeWidth="1.25"
+            />
+            {/* Crisp inner architectural hairline bezel */}
+            <circle
+              cx="68"
+              cy="68"
+              r="63.5"
+              stroke="rgba(245, 245, 245, 0.16)"
+              strokeWidth="0.75"
+            />
+            {/* Delicate glass specular reflection arc */}
+            <path
+              d="M 27 50 A 45 45 0 0 1 56 24"
+              stroke="rgba(245, 245, 245, 0.34)"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+            {/* Subtle precision center reticle dot */}
+            <circle
+              cx="68"
+              cy="68"
+              r="1.5"
+              fill="rgba(198, 245, 42, 0.5)"
+            />
+            {/* Minimal handle collar */}
+            <line
+              x1="115.5"
+              y1="115.5"
+              x2="124"
+              y2="124"
+              stroke="rgba(198, 245, 42, 0.72)"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+            />
+            {/* Minimal brushed charcoal handle */}
+            <line
+              x1="124"
+              y1="124"
+              x2="154"
+              y2="154"
+              stroke="rgba(245, 245, 245, 0.42)"
+              strokeWidth="5.5"
+              strokeLinecap="round"
+            />
+            <line
+              x1="124"
+              y1="124"
+              x2="154"
+              y2="154"
+              stroke="#0D100E"
+              strokeWidth="3.2"
+              strokeLinecap="round"
+            />
+            {/* Subtle lime tip accent */}
+            <circle cx="154" cy="154" r="1.4" fill="#C6F52A" />
+          </svg>
+        </div>
+      )}
     </div>
   );
 }

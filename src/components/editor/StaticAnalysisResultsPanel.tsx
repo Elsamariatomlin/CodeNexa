@@ -29,6 +29,7 @@ import { Badge } from "@/components/ui/Badge";
 interface StaticAnalysisResultsPanelProps {
   result: StaticAnalysisResult | null;
   isAnalyzing: boolean;
+  isLoadingSaved?: boolean;
   persisted: boolean;
   persistenceNotice?: string | null;
   onSelectFinding: (finding: StaticAnalysisFinding) => void;
@@ -39,6 +40,7 @@ type SeverityFilter = "all" | NormalizedSeverity;
 export function StaticAnalysisResultsPanel({
   result,
   isAnalyzing,
+  isLoadingSaved = false,
   persisted,
   persistenceNotice,
   onSelectFinding,
@@ -83,15 +85,18 @@ export function StaticAnalysisResultsPanel({
       </CardHeader>
 
       <CardContent className="flex-1 space-y-4">
-        {isAnalyzing ? (
+        {isAnalyzing || isLoadingSaved ? (
           <div className="flex flex-col items-center justify-center py-14 text-center">
             <Loader2 className="h-7 w-7 animate-spin text-[#4D6B00] dark:text-[#C6F52A]" />
             <p className="mt-3 text-sm font-medium text-[#111512] dark:text-[#F5F5F5]">
-              Running static analysis...
+              {isLoadingSaved
+                ? "Loading saved review..."
+                : "Running static analysis..."}
             </p>
             <p className="mt-1 max-w-xs text-xs text-[#5E645F] dark:text-[#A0A5A1]">
-              Validating input, inspecting AST/syntax rules, and normalizing
-              diagnostics without executing submitted code.
+              {isLoadingSaved
+                ? "Retrieving saved source code and normalized diagnostics from Supabase."
+                : "Validating input, inspecting AST/syntax rules, and normalizing diagnostics without executing submitted code."}
             </p>
           </div>
         ) : !result ? (

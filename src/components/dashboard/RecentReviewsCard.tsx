@@ -131,6 +131,7 @@ export function RecentReviewsCard({
         </span>
         <Link
           href="/dashboard/history"
+          prefetch={false}
           className="inline-flex items-center gap-1 text-xs font-medium text-[#4D6B00] hover:underline dark:text-[#C6F52A]"
         >
           View full history

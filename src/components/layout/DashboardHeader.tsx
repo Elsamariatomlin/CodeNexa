@@ -54,7 +54,11 @@ export function DashboardHeader({ onOpenMobileMenu }: DashboardHeaderProps) {
 
       <div className="flex items-center gap-2 sm:gap-2.5">
         {pathname !== "/dashboard/review" && (
-          <Link href="/dashboard/review" className="hidden sm:inline-flex">
+          <Link
+            href="/dashboard/review"
+            prefetch={false}
+            className="hidden sm:inline-flex"
+          >
             <Button variant="primary" size="sm">
               <Plus className="h-3.5 w-3.5" />
               New Review

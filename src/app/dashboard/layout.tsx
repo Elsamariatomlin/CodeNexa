@@ -23,10 +23,24 @@ export default async function DashboardLayout({
   }
 
   const supabase = await createClient();
+
+  // Execute auth verification and RLS-scoped own-profile lookup in parallel
+  // to avoid two sequential remote roundtrips on every dashboard render.
+  const [authResult, profileResult] = await Promise.all([
+    supabase.auth.getUser(),
+    supabase
+      .from("profiles")
+      .select(
+        "id, full_name, email, avatar_url, role, organization, bio, location, preferred_language, created_at, updated_at"
+      )
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
   const {
     data: { user },
     error: authError,
-  } = await supabase.auth.getUser();
+  } = authResult;
 
   if (authError || !user) {
     redirect("/login");
@@ -42,12 +56,10 @@ export default async function DashboardLayout({
       : null;
 
   let profile: ProfileRow | null = null;
-
-  const { data: existingProfile } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("id", user.id)
-    .maybeSingle();
+  const existingProfile =
+    profileResult.data && profileResult.data.id === user.id
+      ? profileResult.data
+      : null;
 
   if (existingProfile) {
     profile = existingProfile;

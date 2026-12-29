@@ -2,25 +2,52 @@
 
 import React from "react";
 import { RotateCcw, Search } from "lucide-react";
-import { ReviewStatus, SupportedLanguage } from "@/types";
+import {
+  ANALYSIS_LANGUAGES,
+  AnalysisLanguage,
+  AnalysisStatus,
+  LANGUAGE_DESCRIPTORS,
+} from "@/lib/analysis/types";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 
-export type ReviewSortOption = "newest" | "score_desc" | "score_asc" | "issues_desc";
+export type ReviewSortOption =
+  | "newest"
+  | "score_desc"
+  | "score_asc"
+  | "issues_desc";
 
 interface ReviewFiltersProps {
   searchQuery: string;
   onSearchChange: (val: string) => void;
-  languageFilter: "all" | SupportedLanguage;
-  onLanguageChange: (val: "all" | SupportedLanguage) => void;
-  statusFilter: "all" | ReviewStatus;
-  onStatusChange: (val: "all" | ReviewStatus) => void;
+  languageFilter: "all" | AnalysisLanguage;
+  onLanguageChange: (val: "all" | AnalysisLanguage) => void;
+  statusFilter: "all" | AnalysisStatus;
+  onStatusChange: (val: "all" | AnalysisStatus) => void;
   sortBy: ReviewSortOption;
   onSortChange: (val: ReviewSortOption) => void;
   onResetFilters: () => void;
   hasActiveFilters: boolean;
 }
+
+const LANGUAGE_OPTIONS = [
+  { value: "all", label: "All Languages" },
+  ...ANALYSIS_LANGUAGES.map((lang) => ({
+    value: lang,
+    label: LANGUAGE_DESCRIPTORS[lang].label,
+  })),
+];
+
+const STATUS_OPTIONS: { value: "all" | AnalysisStatus; label: string }[] = [
+  { value: "all", label: "All Statuses" },
+  { value: "completed", label: "Completed" },
+  { value: "partial", label: "Partial (Basic)" },
+  { value: "failed", label: "Failed" },
+  { value: "unsupported", label: "Unsupported" },
+  { value: "analyzing", label: "Analyzing" },
+  { value: "pending", label: "Pending" },
+];
 
 export function ReviewFilters({
   searchQuery,
@@ -39,7 +66,7 @@ export function ReviewFilters({
       <div className="sm:col-span-2 lg:col-span-4">
         <Input
           aria-label="Search reviews"
-          placeholder="Search by file name, title, or summary..."
+          placeholder="Search by file name, language, engine, or summary..."
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           leftIcon={<Search className="h-4 w-4" />}
@@ -51,13 +78,9 @@ export function ReviewFilters({
           aria-label="Filter by programming language"
           value={languageFilter}
           onChange={(e) =>
-            onLanguageChange(e.target.value as "all" | SupportedLanguage)
+            onLanguageChange(e.target.value as "all" | AnalysisLanguage)
           }
-          options={[
-            { value: "all", label: "All Languages" },
-            { value: "javascript", label: "JavaScript" },
-            { value: "python", label: "Python" },
-          ]}
+          options={LANGUAGE_OPTIONS}
         />
       </div>
 
@@ -66,14 +89,9 @@ export function ReviewFilters({
           aria-label="Filter by review status"
           value={statusFilter}
           onChange={(e) =>
-            onStatusChange(e.target.value as "all" | ReviewStatus)
+            onStatusChange(e.target.value as "all" | AnalysisStatus)
           }
-          options={[
-            { value: "all", label: "All Statuses" },
-            { value: "completed", label: "Completed" },
-            { value: "needs_attention", label: "Needs Attention" },
-            { value: "in_progress", label: "In Progress" },
-          ]}
+          options={STATUS_OPTIONS}
         />
       </div>
 

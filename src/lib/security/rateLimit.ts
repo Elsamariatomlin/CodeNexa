@@ -112,3 +112,56 @@ export const submissionRateLimiter = new RateLimiter(
   SUBMISSION_RATE_LIMIT,
   SUBMISSION_RATE_WINDOW_MS
 );
+
+// Phase 4: AI Code Review rate limits (6/min burst, 30/day default quota)
+export const AI_BURST_RATE_LIMIT = 6;
+export const AI_BURST_RATE_WINDOW_MS = 60_000;
+export const AI_DAILY_RATE_LIMIT = 30;
+export const AI_DAILY_RATE_WINDOW_MS = 86_400_000;
+
+export const aiBurstRateLimiter = new RateLimiter(
+  new InMemorySlidingWindowStore(),
+  AI_BURST_RATE_LIMIT,
+  AI_BURST_RATE_WINDOW_MS
+);
+
+export const aiDailyRateLimiter = new RateLimiter(
+  new InMemorySlidingWindowStore(),
+  AI_DAILY_RATE_LIMIT,
+  AI_DAILY_RATE_WINDOW_MS
+);
+
+export interface AIRateLimitOutcome {
+  allowed: boolean;
+  window: "burst" | "daily";
+  decision: RateLimitDecision;
+}
+
+/**
+ * Checks per-user burst (6/min) and daily (30/day) limits for AI code reviews.
+ * Uses a separate store instance when a custom daily limit is provided.
+ */
+export async function checkAIReviewRateLimits(
+  userId: string,
+  options?: {
+    burstLimiter?: RateLimiter;
+    dailyLimiter?: RateLimiter;
+    nowMs?: number;
+  }
+): Promise<AIRateLimitOutcome> {
+  const burstLimiter = options?.burstLimiter ?? aiBurstRateLimiter;
+  const dailyLimiter = options?.dailyLimiter ?? aiDailyRateLimiter;
+  const nowMs = options?.nowMs ?? Date.now();
+
+  const burstDecision = await burstLimiter.check(`ai-burst:${userId}`, nowMs);
+  if (!burstDecision.allowed) {
+    return { allowed: false, window: "burst", decision: burstDecision };
+  }
+
+  const dailyDecision = await dailyLimiter.check(`ai-daily:${userId}`, nowMs);
+  if (!dailyDecision.allowed) {
+    return { allowed: false, window: "daily", decision: dailyDecision };
+  }
+
+  return { allowed: true, window: "burst", decision: burstDecision };
+}

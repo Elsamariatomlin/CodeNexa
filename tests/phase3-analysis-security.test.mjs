@@ -466,3 +466,23 @@ test("13. Hero liquid stage & secret alphabet Easter egg preserve required messa
   const liquidEnd = pageFile.indexOf("</HeroLiquidStage>");
   assert.ok(liquidStart !== -1 && productIdx > liquidStart && liquidEnd > productIdx);
 });
+
+test("14. Review History uses live Supabase submissions API with zero mock data fallback", () => {
+  const historyPage = fs.readFileSync(
+    path.join(ROOT, "src/app/dashboard/history/page.tsx"),
+    "utf8"
+  );
+  assert.doesNotMatch(historyPage, /MOCK_REVIEWS/, "Review History must not use MOCK_REVIEWS");
+  assert.doesNotMatch(historyPage, /@\/data\/mockData/, "Review History must not import mockData");
+  assert.match(historyPage, /\/api\/submissions\?limit=/, "Review History must load from /api/submissions");
+  assert.match(historyPage, /\/api\/submissions\/\$\{submission\.id\}/, "View must fetch from /api/submissions/[id]");
+  assert.match(historyPage, /method:\s*"DELETE"/, "Delete must call DELETE /api/submissions/[id]");
+
+  const detailModal = fs.readFileSync(
+    path.join(ROOT, "src/components/reviews/ReviewDetailModal.tsx"),
+    "utf8"
+  );
+  assert.match(detailModal, /submissionDetail\.sourceCode/, "Modal must render actual saved source code");
+  assert.match(detailModal, /submissionDetail\.findings/, "Modal must render actual saved analysis findings");
+  assert.doesNotMatch(detailModal, /Mock Report/, "Modal must not label saved reports as Mock Report");
+});

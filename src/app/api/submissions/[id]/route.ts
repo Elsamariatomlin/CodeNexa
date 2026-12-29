@@ -3,11 +3,20 @@ import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { isValidUuid } from "@/lib/analysis/validation";
 import {
+  PersistedAIFinding,
+  PersistedAIReviewDetail,
   PersistedSubmissionDetail,
   StaticAnalysisFinding,
 } from "@/lib/analysis/types";
 
 export const runtime = "nodejs";
+
+// Fetch only the columns required to render the selected review detail
+const SUBMISSION_DETAIL_COLUMNS =
+  "id, user_id, file_name, source_code, declared_language, detected_language, language_source, submission_method, analysis_status, analyzer_engine, engine_status, quality_score, error_count, warning_count, info_count, line_count, file_size_bytes, analysis_duration_ms, summary, created_at, analyzed_at, analysis_results";
+
+const AI_DETAIL_COLUMNS =
+  "id, submission_id, user_id, status, focus, provider, model, summary, quality_score, findings, finding_count, deduplicated_count, truncated, redacted_secret_count, input_tokens, output_tokens, duration_ms, error_code, consent_granted_at, consent_version, created_at, completed_at";
 
 export async function GET(
   _request: NextRequest,
@@ -32,10 +41,29 @@ export async function GET(
   }
 
   const supabase = await createClient();
+
+  // Run server-side auth verification and RLS-protected queries in parallel.
+  // PostgreSQL FORCE RLS ensures unauthenticated or cross-user queries never
+  // return another user's row, and we verify auth + ownership explicitly below.
+  const [authResult, queryResult, aiResult] = await Promise.all([
+    supabase.auth.getUser(),
+    supabase
+      .from("code_submissions")
+      .select(SUBMISSION_DETAIL_COLUMNS)
+      .eq("id", id)
+      .maybeSingle(),
+    supabase
+      .from("ai_reviews")
+      .select(AI_DETAIL_COLUMNS)
+      .eq("submission_id", id)
+      .order("created_at", { ascending: false })
+      .limit(10),
+  ]);
+
   const {
     data: { user },
     error: authError,
-  } = await supabase.auth.getUser();
+  } = authResult;
 
   if (authError || !user) {
     return NextResponse.json(
@@ -44,12 +72,7 @@ export async function GET(
     );
   }
 
-  const { data, error } = await supabase
-    .from("code_submissions")
-    .select("*")
-    .eq("id", id)
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const { data, error } = queryResult;
 
   if (error) {
     return NextResponse.json(
@@ -58,7 +81,7 @@ export async function GET(
     );
   }
 
-  if (!data) {
+  if (!data || data.user_id !== user.id) {
     return NextResponse.json(
       { error: "NOT_FOUND", message: "Submission not found." },
       { status: 404 }
@@ -68,6 +91,43 @@ export async function GET(
   const findings = Array.isArray(data.analysis_results)
     ? (data.analysis_results as unknown as StaticAnalysisFinding[])
     : [];
+
+  let aiReviewDetail: PersistedAIReviewDetail | null = null;
+  if (!aiResult.error && Array.isArray(aiResult.data)) {
+    const ownedAiRows = aiResult.data.filter((row) => row.user_id === user.id);
+    // Prefer latest completed review so users always see persisted findings even if a later retry failed
+    const selectedAi =
+      ownedAiRows.find((row) => row.status === "completed") ??
+      ownedAiRows[0] ??
+      null;
+
+    if (selectedAi) {
+      const aiFindings = Array.isArray(selectedAi.findings)
+        ? (selectedAi.findings as unknown as PersistedAIFinding[])
+        : [];
+      aiReviewDetail = {
+        id: selectedAi.id,
+        status: selectedAi.status,
+        focus: selectedAi.focus,
+        provider: selectedAi.provider,
+        model: selectedAi.model,
+        summary: selectedAi.summary,
+        qualityScore: selectedAi.quality_score,
+        findings: aiFindings,
+        findingCount: aiFindings.length,
+        deduplicatedCount: selectedAi.deduplicated_count,
+        truncated: selectedAi.truncated,
+        redactedSecretCount: selectedAi.redacted_secret_count,
+        inputTokens: selectedAi.input_tokens,
+        outputTokens: selectedAi.output_tokens,
+        durationMs: selectedAi.duration_ms,
+        errorCode: selectedAi.error_code,
+        consentGrantedAt: selectedAi.consent_granted_at,
+        consentVersion: selectedAi.consent_version,
+        reviewedAt: selectedAi.completed_at ?? selectedAi.created_at,
+      };
+    }
+  }
 
   const submission: PersistedSubmissionDetail = {
     id: data.id,
@@ -91,9 +151,30 @@ export async function GET(
     createdAt: data.created_at,
     analyzedAt: data.analyzed_at,
     findings,
+    aiReview: aiReviewDetail
+      ? {
+          id: aiReviewDetail.id,
+          status: aiReviewDetail.status,
+          focus: aiReviewDetail.focus,
+          provider: aiReviewDetail.provider,
+          model: aiReviewDetail.model,
+          qualityScore: aiReviewDetail.qualityScore,
+          findingCount: aiReviewDetail.findingCount,
+          reviewedAt: aiReviewDetail.reviewedAt,
+        }
+      : null,
+    aiReviewDetail,
   };
 
-  return NextResponse.json({ submission });
+  return NextResponse.json(
+    { submission },
+    {
+      headers: {
+        // Private per-user response so newly completed or refreshed AI reviews show immediately
+        "Cache-Control": "private, no-cache",
+      },
+    }
+  );
 }
 
 export async function DELETE(

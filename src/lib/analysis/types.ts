@@ -96,6 +96,46 @@ export interface StaticAnalysisResult {
   durationMs: number;
 }
 
+export interface PersistedAIReviewSummary {
+  id: string;
+  status: "pending" | "completed" | "failed" | "unavailable" | "skipped";
+  focus: "balanced" | "security" | "performance" | "maintainability";
+  provider: string | null;
+  model: string | null;
+  qualityScore: number | null;
+  findingCount: number;
+  reviewedAt: string | null;
+}
+
+export interface PersistedAIFinding {
+  id: string;
+  source: "ai";
+  severity: NormalizedSeverity;
+  confidence: "high" | "medium" | "low";
+  category: FindingCategory;
+  title: string;
+  explanation: string;
+  suggestedFix?: string;
+  suggestedCode?: string;
+  fileName: string;
+  line: number;
+  endLine?: number;
+}
+
+export interface PersistedAIReviewDetail extends PersistedAIReviewSummary {
+  summary: string | null;
+  findings: PersistedAIFinding[];
+  deduplicatedCount: number;
+  truncated: boolean;
+  redactedSecretCount: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  durationMs: number | null;
+  errorCode: string | null;
+  consentGrantedAt: string | null;
+  consentVersion: string | null;
+}
+
 export interface PersistedSubmissionSummary {
   id: string;
   fileName: string;
@@ -113,6 +153,7 @@ export interface PersistedSubmissionSummary {
   summary: string | null;
   createdAt: string;
   analyzedAt: string | null;
+  aiReview?: PersistedAIReviewSummary | null;
 }
 
 export interface PersistedSubmissionDetail extends PersistedSubmissionSummary {
@@ -121,6 +162,7 @@ export interface PersistedSubmissionDetail extends PersistedSubmissionSummary {
   languageSource: LanguageSource;
   analysisDurationMs: number | null;
   findings: StaticAnalysisFinding[];
+  aiReviewDetail?: PersistedAIReviewDetail | null;
 }
 
 export interface LanguageDescriptor {

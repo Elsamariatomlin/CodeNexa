@@ -230,7 +230,11 @@ test(".env.example includes required publishable placeholders and .gitignore pro
   const envKeysOnly = envExample.replace(/^#.*$/gm, "");
   assert.match(envKeysOnly, /^NEXT_PUBLIC_SUPABASE_URL=\r?$/m);
   assert.match(envKeysOnly, /^NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=\r?$/m);
-  assert.doesNotMatch(envKeysOnly, /SERVICE_ROLE|SECRET_KEY/i);
+  // Phase 4 server-only secret placeholders must remain empty and NEVER use NEXT_PUBLIC_
+  assert.match(envKeysOnly, /^SUPABASE_SECRET_KEY=\r?$/m);
+  assert.match(envKeysOnly, /^GEMINI_API_KEY=\r?$/m);
+  assert.doesNotMatch(envKeysOnly, /^NEXT_PUBLIC_.*(SECRET|SERVICE_ROLE|API_KEY)/im);
+  assert.doesNotMatch(envKeysOnly, /SERVICE_ROLE/i);
 
   const gitignore = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8");
   assert.match(gitignore, /^\.env\*/m);
@@ -239,13 +243,31 @@ test(".env.example includes required publishable placeholders and .gitignore pro
 
 test("No secret/service_role keys or hardcoded credentials exist in src/", () => {
   const files = walkFiles(path.join(ROOT, "src"));
+  const adminHelperPath = path.normalize(
+    path.join(ROOT, "src", "lib", "supabase", "admin.ts")
+  );
   for (const file of files) {
     const content = fs.readFileSync(file, "utf8");
-    assert.doesNotMatch(
-      content,
-      /SUPABASE_SERVICE_ROLE_KEY|service_role/i,
-      `Secret key reference found in ${file}`
-    );
+    const isAdminHelper = path.normalize(file) === adminHelperPath;
+    // Allow server-only SUPABASE_SECRET_KEY exclusively inside src/lib/supabase/admin.ts
+    if (!isAdminHelper) {
+      assert.doesNotMatch(
+        content,
+        /SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEY|service_role/i,
+        `Secret key reference found outside admin helper in ${file}`
+      );
+    } else {
+      assert.doesNotMatch(
+        content,
+        /SUPABASE_SERVICE_ROLE_KEY|service_role/i,
+        `Legacy service_role reference found in ${file}`
+      );
+      assert.match(
+        content,
+        /typeof window !== ["']undefined["']/,
+        "admin helper must enforce a server-only runtime guard"
+      );
+    }
     assert.doesNotMatch(
       content,
       /sb_secret_[A-Za-z0-9_-]+/,

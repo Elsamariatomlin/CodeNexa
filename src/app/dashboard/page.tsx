@@ -62,12 +62,12 @@ export default function DashboardOverviewPage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-          <Link href="/dashboard/history">
+          <Link href="/dashboard/history" prefetch={false}>
             <Button variant="outline" size="md">
               Browse History
             </Button>
           </Link>
-          <Link href="/dashboard/review">
+          <Link href="/dashboard/review" prefetch={false}>
             <Button variant="primary" size="md">
               <Plus className="h-4 w-4" />
               New Code Review

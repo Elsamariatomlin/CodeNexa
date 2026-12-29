@@ -39,6 +39,7 @@ function buildSecretGlyphLayout(
 ): PlacedGlyph[] {
   const glyphs: PlacedGlyph[] = [];
   const isCompact = cssWidth < 768;
+  const isTablet = cssWidth >= 768 && cssWidth < 1024;
 
   // Phrase segments placed in quiet, non-overlapping editorial negative space:
   // 1) Upper-right hero space beside headline
@@ -55,52 +56,79 @@ function buildSecretGlyphLayout(
     ? [
         {
           text: "WRITE BETTER.",
-          startXRatio: 0.14,
-          endXRatio: 0.9,
-          baseYRatio: 0.045,
+          startXRatio: 0.08,
+          endXRatio: 0.92,
+          baseYRatio: 0.042,
           waveAmpPx: 4,
           accentIndices: new Set([0, 6]),
         },
         {
           text: "THINK DEEPER.",
-          startXRatio: 0.14,
-          endXRatio: 0.9,
-          baseYRatio: 0.43,
+          startXRatio: 0.08,
+          endXRatio: 0.92,
+          baseYRatio: 0.425,
           waveAmpPx: 4,
           accentIndices: new Set([0, 6]),
         },
         {
           text: "BUILD SMARTER.",
-          startXRatio: 0.12,
-          endXRatio: 0.9,
+          startXRatio: 0.08,
+          endXRatio: 0.92,
           baseYRatio: 0.945,
           waveAmpPx: 4,
+          accentIndices: new Set([0, 6]),
+        },
+      ]
+    : isTablet
+    ? [
+        {
+          text: "WRITE BETTER.",
+          startXRatio: 0.56,
+          endXRatio: 0.95,
+          baseYRatio: 0.135,
+          waveAmpPx: 7,
+          accentIndices: new Set([0, 6]),
+        },
+        {
+          text: "THINK DEEPER.",
+          startXRatio: 0.56,
+          endXRatio: 0.95,
+          baseYRatio: 0.285,
+          waveAmpPx: 8,
+          accentIndices: new Set([0, 6]),
+        },
+        {
+          text: "BUILD SMARTER.",
+          startXRatio: 0.16,
+          endXRatio: 0.84,
+          baseYRatio: 0.942,
+          waveAmpPx: 6,
           accentIndices: new Set([0, 6]),
         },
       ]
     : [
         {
           text: "WRITE BETTER.",
-          startXRatio: 0.61,
-          endXRatio: 0.93,
-          baseYRatio: 0.135,
-          waveAmpPx: 8,
-          accentIndices: new Set([0, 6]),
-        },
-        {
-          text: "THINK DEEPER.",
-          startXRatio: 0.63,
+          startXRatio: 0.58,
           endXRatio: 0.945,
-          baseYRatio: 0.285,
+          baseYRatio: 0.132,
           waveAmpPx: 9,
           accentIndices: new Set([0, 6]),
         },
         {
+          text: "THINK DEEPER.",
+          startXRatio: 0.59,
+          endXRatio: 0.95,
+          baseYRatio: 0.288,
+          waveAmpPx: 10,
+          accentIndices: new Set([0, 6]),
+        },
+        {
           text: "BUILD SMARTER.",
-          startXRatio: 0.24,
-          endXRatio: 0.78,
-          baseYRatio: 0.945,
-          waveAmpPx: 6,
+          startXRatio: 0.18,
+          endXRatio: 0.82,
+          baseYRatio: 0.942,
+          waveAmpPx: 7,
           accentIndices: new Set([0, 6]),
         },
       ];
@@ -287,49 +315,80 @@ export function paintHeroTextures(params: {
   secretCtx.textAlign = "center";
   secretCtx.textBaseline = "middle";
 
-  // 1. Sparse, barely-visible decoy letters scattered on quiet grid points
-  baseCtx.font = `500 10px ${fontStack}`;
-  const decoySpacingX = cssWidth < 768 ? 58 : 64;
-  const decoySpacingY = cssWidth < 768 ? 54 : 58;
+  // 1. Scattered uppercase alphabet letters across quiet grid negative space:
+  //    Desktop: varied 22–36px uppercase glyphs with curated editorial spacing.
+  //    Extremely subtle on baseCanvas outside the lens; crisp lime-green reveal inside.
+  const isMobile = cssWidth < 640;
+  const isTablet = cssWidth >= 640 && cssWidth < 1024;
+  const decoySizes = isMobile
+    ? [16, 18, 20, 22]
+    : isTablet
+    ? [20, 24, 28, 30]
+    : [22, 26, 30, 34, 36];
+  const decoySpacingX = isMobile ? 68 : isTablet ? 86 : 98;
+  const decoySpacingY = isMobile ? 62 : isTablet ? 78 : 88;
+  const secretClearance = isMobile ? 34 : isTablet ? 44 : 52;
 
   for (let gx = 36; gx < cssWidth - 28; gx += decoySpacingX) {
     for (let gy = 36; gy < cssHeight - 28; gy += decoySpacingY) {
-      if (rng() > 0.34) continue;
-      const x = gx + (rng() - 0.5) * 18;
-      const y = gy + (rng() - 0.5) * 14;
+      if (rng() > 0.46) continue;
+      const x = gx + (rng() - 0.5) * (decoySpacingX * 0.34);
+      const y = gy + (rng() - 0.5) * (decoySpacingY * 0.3);
 
       if (isInReadabilityExclusionZone(x, y, cssWidth, cssHeight)) continue;
 
       // Avoid crowding near secret message characters
       const tooCloseToSecret = secretGlyphs.some(
-        (sg) => Math.hypot(sg.x - x, sg.y - y) < 24
+        (sg) => Math.hypot(sg.x - x, sg.y - y) < secretClearance
       );
       if (tooCloseToSecret) continue;
 
       const ch =
         DECOY_ALPHABET[Math.floor(rng() * DECOY_ALPHABET.length)] ?? "X";
-      const isFaintLime = rng() < 0.08;
+      const glyphSize =
+        decoySizes[Math.floor(rng() * decoySizes.length)] ?? 26;
+      const fontWeight = glyphSize >= 30 ? 600 : 500;
+      const isFaintLime = rng() < 0.22;
+
+      baseCtx.font = `${fontWeight} ${glyphSize}px ${fontStack}`;
+      secretCtx.font = `${fontWeight} ${glyphSize}px ${fontStack}`;
+
+      // Resting state: very dark and subtle against #080A09
       baseCtx.fillStyle = isFaintLime
-        ? "rgba(198, 245, 42, 0.16)"
-        : "rgba(160, 165, 161, 0.085)";
+        ? "rgba(198, 245, 42, 0.036)"
+        : "rgba(160, 165, 161, 0.026)";
       baseCtx.fillText(ch, x, y);
+
+      // Inside lens: clearly readable lime-green illumination
+      secretCtx.fillStyle = isFaintLime
+        ? "rgba(198, 245, 42, 0.92)"
+        : "rgba(198, 245, 42, 0.72)";
+      secretCtx.fillText(ch, x, y);
     }
   }
 
   // 2. Hidden message: "WRITE BETTER. THINK DEEPER. BUILD SMARTER."
-  // Painted subtly on baseCanvas and cleanly on secretCanvas for liquid-lens discovery
-  const secretFontSize = cssWidth < 768 ? 10 : 11;
-  baseCtx.font = `600 ${secretFontSize}px ${fontStack}`;
-  secretCtx.font = `600 ${secretFontSize}px ${fontStack}`;
+  //    Responsive uppercase sizing (22–28px on desktop) — dark at rest,
+  //    bright crisp #C6F52A beneath the magnifying-glass lens.
+  const secretBaseSize = isMobile
+    ? 15
+    : isTablet
+    ? 19
+    : Math.min(26, Math.max(22, Math.round(cssWidth * 0.017)));
+  const secretAccentSize = secretBaseSize + (isMobile ? 2 : 4);
 
   for (const glyph of secretGlyphs) {
+    const size = glyph.isAccent ? secretAccentSize : secretBaseSize;
+    baseCtx.font = `600 ${size}px ${fontStack}`;
+    secretCtx.font = `600 ${size}px ${fontStack}`;
+
     baseCtx.fillStyle = glyph.isAccent
-      ? "rgba(198, 245, 42, 0.30)"
-      : "rgba(160, 165, 161, 0.15)";
+      ? "rgba(198, 245, 42, 0.052)"
+      : "rgba(160, 165, 161, 0.036)";
     baseCtx.fillText(glyph.char, glyph.x, glyph.y);
 
-    // Encode secret glyph into secretCanvas (green channel boosted for anchor letters)
-    secretCtx.fillStyle = glyph.isAccent ? "#C6F52A" : "#D6E8A8";
+    // Stronger lime-green luminance inside secretCanvas for clear lens discovery
+    secretCtx.fillStyle = glyph.isAccent ? "#EAFF8A" : "#C6F52A";
     secretCtx.fillText(glyph.char, glyph.x, glyph.y);
   }
 

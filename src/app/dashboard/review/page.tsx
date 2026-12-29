@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FileCode2,
   Play,
@@ -10,15 +10,20 @@ import {
   Loader2,
   History,
   Trash2,
+  Eye,
 } from "lucide-react";
 import {
   ANALYSIS_LANGUAGES,
   AnalysisLanguage,
   LANGUAGE_DESCRIPTORS,
+  PersistedAIFinding,
+  PersistedAIReviewDetail,
+  PersistedSubmissionDetail,
   PersistedSubmissionSummary,
   StaticAnalysisFinding,
   StaticAnalysisResult,
 } from "@/lib/analysis/types";
+import { AIReviewFocus } from "@/lib/ai/types";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { Badge } from "@/components/ui/Badge";
@@ -35,6 +40,10 @@ import {
 } from "@/components/editor/CodeEditorPanel";
 import { FileUploadZone } from "@/components/editor/FileUploadZone";
 import { StaticAnalysisResultsPanel } from "@/components/editor/StaticAnalysisResultsPanel";
+import {
+  AIReviewPanel,
+  AIReviewPanelStatus,
+} from "@/components/editor/AIReviewPanel";
 
 type InputMode = "paste" | "upload";
 
@@ -77,7 +86,37 @@ export default function NewCodeReviewPage() {
     PersistedSubmissionSummary[]
   >([]);
   const [loadingRecent, setLoadingRecent] = useState(true);
+  const [loadingSubmissionId, setLoadingSubmissionId] = useState<string | null>(
+    null
+  );
+  const [activeSubmissionId, setActiveSubmissionId] = useState<string | null>(
+    null
+  );
   const [migrationPending, setMigrationPending] = useState(false);
+
+  // Phase 4: AI Code Review state (strictly separate from static analysis)
+  const [resultsTab, setResultsTab] = useState<"static" | "ai">("static");
+  const [aiFocus, setAiFocus] = useState<AIReviewFocus>("balanced");
+  const [aiConsentGranted, setAiConsentGranted] = useState(false);
+  const [aiStatus, setAiStatus] = useState<AIReviewPanelStatus>("idle");
+  const [aiReview, setAiReview] = useState<PersistedAIReviewDetail | null>(
+    null
+  );
+  const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
+
+  // Client-side detail cache + AbortController to eliminate duplicate requests
+  const submissionCacheRef = useRef<Map<string, PersistedSubmissionDetail>>(
+    new Map()
+  );
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      loadAbortRef.current?.abort();
+      aiAbortRef.current?.abort();
+    };
+  }, []);
 
   // Restore draft across dashboard navigation
   useEffect(() => {
@@ -235,7 +274,38 @@ export default function NewCodeReviewPage() {
       setPersisted(Boolean(payload.persisted));
       setPersistenceNotice(payload.persistenceNotice ?? null);
 
-      if (payload.persisted) {
+      if (payload.persisted && payload.submissionId) {
+        setActiveSubmissionId(payload.submissionId);
+        // Reset previous AI review state when a fresh static analysis is saved
+        aiAbortRef.current?.abort();
+        setAiReview(null);
+        setAiStatus("idle");
+        setAiErrorMessage(null);
+        setResultsTab("static");
+        // Pre-populate detail cache so viewing this submission is instantaneous
+        submissionCacheRef.current.set(payload.submissionId, {
+          id: payload.submissionId,
+          fileName: payload.analysis.fileName,
+          sourceCode: code,
+          declaredLanguage: language,
+          detectedLanguage: payload.analysis.language,
+          languageSource: payload.analysis.languageSource,
+          submissionMethod: inputMode,
+          analysisStatus: payload.analysis.analysisStatus,
+          analyzerEngine: payload.analysis.metadata.engineName,
+          engineStatus: payload.analysis.metadata.engineStatus,
+          qualityScore: payload.analysis.summary.qualityScore,
+          errorCount: payload.analysis.summary.errorCount,
+          warningCount: payload.analysis.summary.warningCount,
+          infoCount: payload.analysis.summary.infoCount,
+          lineCount: payload.analysis.lineCount,
+          fileSizeBytes: payload.analysis.fileSizeBytes,
+          analysisDurationMs: payload.analysis.durationMs,
+          summary: payload.analysis.summary.summaryText,
+          createdAt: payload.analyzedAt,
+          analyzedAt: payload.analyzedAt,
+          findings: payload.analysis.findings,
+        });
         fetchRecentSubmissions();
       }
     } catch {
@@ -247,40 +317,15 @@ export default function NewCodeReviewPage() {
     }
   };
 
-  const handleLoadSavedSubmission = async (id: string) => {
-    setValidationError(null);
-    try {
-      const res = await fetch(`/api/submissions/${id}`, { cache: "no-store" });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        submission?: {
-          fileName: string;
-          sourceCode: string;
-          detectedLanguage: AnalysisLanguage;
-          languageSource: StaticAnalysisResult["languageSource"];
-          lineCount: number;
-          fileSizeBytes: number;
-          analysisStatus: StaticAnalysisResult["analysisStatus"];
-          analyzerEngine: string;
-          engineStatus: StaticAnalysisResult["metadata"]["engineStatus"];
-          qualityScore: number | null;
-          errorCount: number;
-          warningCount: number;
-          infoCount: number;
-          analysisDurationMs: number | null;
-          summary: string | null;
-          findings: StaticAnalysisFinding[];
-        };
-      };
-      const sub = data.submission;
-      if (!sub) return;
-
+  const applyLoadedSubmission = useCallback(
+    (sub: PersistedSubmissionDetail) => {
       setLanguage(sub.detectedLanguage);
       setFileName(sub.fileName);
       setCode(sub.sourceCode);
       setUploadedFile(null);
       setPersisted(true);
       setPersistenceNotice(null);
+      setActiveSubmissionId(sub.id);
       setAnalysisResult({
         language: sub.detectedLanguage,
         languageSource: sub.languageSource,
@@ -305,33 +350,257 @@ export default function NewCodeReviewPage() {
         findings: sub.findings,
         durationMs: sub.analysisDurationMs ?? 0,
       });
-    } catch {
-      setValidationError("Unable to load saved submission.");
-    }
-  };
 
-  const handleDeleteSubmission = async (
-    e: React.MouseEvent,
-    id: string
-  ) => {
-    e.stopPropagation();
-    try {
-      const res = await fetch(`/api/submissions/${id}`, { method: "DELETE" });
-      if (res.ok) {
-        setRecentSubmissions((prev) => prev.filter((item) => item.id !== id));
+      // Restore persisted AI review if present (keeping static & AI scores separate)
+      aiAbortRef.current?.abort();
+      setAiErrorMessage(null);
+      if (sub.aiReviewDetail && sub.aiReviewDetail.status === "completed") {
+        setAiReview(sub.aiReviewDetail);
+        setAiFocus(sub.aiReviewDetail.focus);
+        setAiStatus("cached");
+      } else if (sub.aiReviewDetail?.status === "pending") {
+        setAiReview(null);
+        setAiStatus("in_progress");
+      } else if (sub.aiReviewDetail?.status === "unavailable") {
+        setAiReview(null);
+        setAiStatus("unavailable");
+      } else if (sub.aiReviewDetail?.status === "failed") {
+        setAiReview(null);
+        setAiStatus("failed");
+        setAiErrorMessage(
+          "The previous AI review attempt did not complete. You can retry below."
+        );
+      } else {
+        setAiReview(null);
+        setAiStatus("idle");
       }
-    } catch {
-      // Ignore transient error
-    }
-  };
+    },
+    []
+  );
 
-  const handleSelectFinding = (finding: StaticAnalysisFinding) => {
+  const handleLoadSavedSubmission = useCallback(
+    async (id: string) => {
+      setValidationError(null);
+
+      // Instant hit from in-memory cache (0ms, zero network requests)
+      const cached = submissionCacheRef.current.get(id);
+      if (cached) {
+        loadAbortRef.current?.abort();
+        setLoadingSubmissionId(null);
+        applyLoadedSubmission(cached);
+        return;
+      }
+
+      // Prevent duplicate requests for the same submission already loading
+      if (loadingSubmissionId === id) return;
+
+      // Cancel any stale in-flight request when user switches selection quickly
+      loadAbortRef.current?.abort();
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+
+      // Immediate visual loading feedback on click
+      setLoadingSubmissionId(id);
+
+      try {
+        const res = await fetch(`/api/submissions/${id}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          if (!controller.signal.aborted) {
+            setValidationError("Unable to load saved submission.");
+          }
+          return;
+        }
+        const data = (await res.json()) as {
+          submission?: PersistedSubmissionDetail;
+        };
+        const sub = data.submission;
+        if (!sub || controller.signal.aborted) return;
+
+        submissionCacheRef.current.set(id, sub);
+        applyLoadedSubmission(sub);
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setValidationError("Unable to load saved submission.");
+      } finally {
+        if (loadAbortRef.current === controller) {
+          setLoadingSubmissionId(null);
+        }
+      }
+    },
+    [applyLoadedSubmission, loadingSubmissionId]
+  );
+
+  const handleDeleteSubmission = useCallback(
+    async (e: React.MouseEvent, id: string) => {
+      e.stopPropagation();
+      try {
+        const res = await fetch(`/api/submissions/${id}`, { method: "DELETE" });
+        if (res.ok) {
+          submissionCacheRef.current.delete(id);
+          setRecentSubmissions((prev) => prev.filter((item) => item.id !== id));
+          if (activeSubmissionId === id) {
+            setActiveSubmissionId(null);
+          }
+        }
+      } catch {
+        // Ignore transient error
+      }
+    },
+    [activeSubmissionId]
+  );
+
+  const handleSelectFinding = useCallback((finding: StaticAnalysisFinding) => {
     setJumpToTarget({
       line: finding.line,
       column: finding.column,
       nonce: Date.now(),
     });
-  };
+  }, []);
+
+  const handleSelectAiFinding = useCallback((finding: PersistedAIFinding) => {
+    setJumpToTarget({
+      line: finding.line,
+      column: 1,
+      nonce: Date.now(),
+    });
+  }, []);
+
+  const handleRunAiReview = useCallback(
+    async (forceRefresh: boolean) => {
+      if (!activeSubmissionId || !aiConsentGranted) return;
+
+      aiAbortRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+
+      setResultsTab("ai");
+      setAiStatus("loading");
+      setAiErrorMessage(null);
+
+      try {
+        const response = await fetch(
+          `/api/submissions/${activeSubmissionId}/ai-review`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              consentGranted: true,
+              consentVersion: "2026-12-v1",
+              focus: aiFocus,
+              forceRefresh,
+            }),
+          }
+        );
+
+        const payload = (await response.json()) as {
+          aiReviewId?: string;
+          cached?: boolean;
+          fallback?: boolean;
+          error?: string;
+          message?: string;
+          aiReview?: {
+            status: "completed";
+            provider: string;
+            model: string;
+            focus: AIReviewFocus;
+            summary: string;
+            qualityScore: number;
+            findings: PersistedAIFinding[];
+            findingCount: number;
+            deduplicatedCount: number;
+            truncated: boolean;
+            redactedSecretCount: number;
+            inputTokens: number | null;
+            outputTokens: number | null;
+            durationMs: number;
+            reviewedAt: string;
+          };
+        };
+
+        if (controller.signal.aborted) return;
+
+        if (response.status === 409) {
+          setAiStatus("in_progress");
+          setAiErrorMessage(
+            payload.message || "An AI review is already running for this submission."
+          );
+          return;
+        }
+
+        if (response.status === 503) {
+          setAiStatus("unavailable");
+          setAiErrorMessage(
+            payload.message ||
+              "AI review is not configured yet. Static analysis remains fully available."
+          );
+          return;
+        }
+
+        if (!response.ok || !payload.aiReview) {
+          setAiStatus("failed");
+          setAiErrorMessage(
+            payload.message ||
+              "AI review failed or timed out. Static analysis results remain intact."
+          );
+          return;
+        }
+
+        const detail: PersistedAIReviewDetail = {
+          id: payload.aiReviewId ?? activeSubmissionId,
+          status: "completed",
+          focus: payload.aiReview.focus,
+          provider: payload.aiReview.provider,
+          model: payload.aiReview.model,
+          summary: payload.aiReview.summary,
+          qualityScore: payload.aiReview.qualityScore,
+          findings: payload.aiReview.findings,
+          findingCount: payload.aiReview.findings.length,
+          deduplicatedCount: payload.aiReview.deduplicatedCount,
+          truncated: payload.aiReview.truncated,
+          redactedSecretCount: payload.aiReview.redactedSecretCount,
+          inputTokens: payload.aiReview.inputTokens,
+          outputTokens: payload.aiReview.outputTokens,
+          durationMs: payload.aiReview.durationMs,
+          errorCode: null,
+          consentGrantedAt: new Date().toISOString(),
+          consentVersion: "2026-12-v1",
+          reviewedAt: payload.aiReview.reviewedAt,
+        };
+
+        setAiReview(detail);
+        setAiStatus(payload.cached ? "cached" : "completed");
+
+        const cachedSub = submissionCacheRef.current.get(activeSubmissionId);
+        if (cachedSub) {
+          submissionCacheRef.current.set(activeSubmissionId, {
+            ...cachedSub,
+            aiReview: {
+              id: detail.id,
+              status: detail.status,
+              focus: detail.focus,
+              provider: detail.provider,
+              model: detail.model,
+              qualityScore: detail.qualityScore,
+              findingCount: detail.findingCount,
+              reviewedAt: detail.reviewedAt,
+            },
+            aiReviewDetail: detail,
+          });
+        }
+        fetchRecentSubmissions();
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setAiStatus("failed");
+        setAiErrorMessage(
+          "Network error while contacting the AI review service. Static analysis remains intact."
+        );
+      }
+    },
+    [activeSubmissionId, aiConsentGranted, aiFocus, fetchRecentSubmissions]
+  );
 
   const descriptor = LANGUAGE_DESCRIPTORS[language];
 
@@ -478,14 +747,68 @@ export default function NewCodeReviewPage() {
           />
         </div>
 
-        <div className="xl:col-span-5">
-          <StaticAnalysisResultsPanel
-            result={analysisResult}
-            isAnalyzing={isAnalyzing}
-            persisted={persisted}
-            persistenceNotice={persistenceNotice}
-            onSelectFinding={handleSelectFinding}
-          />
+        <div className="space-y-3 xl:col-span-5">
+          {/* Segmented Static vs AI Source Switcher (keeps scores strictly separate) */}
+          <div
+            className="flex items-center gap-1 rounded-md border border-[#DCDFD9] bg-white p-1 dark:border-[#292D2A] dark:bg-[#0D100E]"
+            role="tablist"
+            aria-label="Analysis results source"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resultsTab === "static"}
+              onClick={() => setResultsTab("static")}
+              className={`flex-1 rounded px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                resultsTab === "static"
+                  ? "bg-[#C6F52A] font-semibold text-[#080A09]"
+                  : "text-[#5E645F] hover:text-[#111512] dark:text-[#A0A5A1] dark:hover:text-[#F5F5F5]"
+              }`}
+            >
+              Static Analysis
+              {analysisResult ? ` (${analysisResult.summary.qualityScore}/100)` : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={resultsTab === "ai"}
+              onClick={() => setResultsTab("ai")}
+              className={`flex-1 rounded px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                resultsTab === "ai"
+                  ? "bg-[#C6F52A] font-semibold text-[#080A09]"
+                  : "text-[#5E645F] hover:text-[#111512] dark:text-[#A0A5A1] dark:hover:text-[#F5F5F5]"
+              }`}
+            >
+              AI Review
+              {aiReview && aiReview.qualityScore !== null
+                ? ` (${aiReview.qualityScore}/100)`
+                : ""}
+            </button>
+          </div>
+
+          {resultsTab === "static" ? (
+            <StaticAnalysisResultsPanel
+              result={analysisResult}
+              isAnalyzing={isAnalyzing}
+              isLoadingSaved={Boolean(loadingSubmissionId)}
+              persisted={persisted}
+              persistenceNotice={persistenceNotice}
+              onSelectFinding={handleSelectFinding}
+            />
+          ) : (
+            <AIReviewPanel
+              submissionId={activeSubmissionId}
+              status={aiStatus}
+              review={aiReview}
+              errorMessage={aiErrorMessage}
+              focus={aiFocus}
+              onFocusChange={setAiFocus}
+              consentGranted={aiConsentGranted}
+              onConsentChange={setAiConsentGranted}
+              onRunReview={handleRunAiReview}
+              onSelectFinding={handleSelectAiFinding}
+            />
+          )}
         </div>
       </div>
 
@@ -525,57 +848,89 @@ export default function NewCodeReviewPage() {
             </p>
           ) : (
             <div className="divide-y divide-[#E6E9E6] dark:divide-[#292D2A]">
-              {recentSubmissions.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => handleLoadSavedSubmission(item.id)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      handleLoadSavedSubmission(item.id);
-                    }
-                  }}
-                  className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-xs transition-colors hover:bg-[#F6F7F6] px-2 rounded dark:hover:bg-[#121614] cursor-pointer"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#4D6B00] dark:text-[#C6F52A]" />
-                    <span className="truncate font-mono font-medium text-[#111512] dark:text-[#F5F5F5]">
-                      {item.fileName}
-                    </span>
-                    <Badge variant={item.detectedLanguage}>
-                      {LANGUAGE_DESCRIPTORS[item.detectedLanguage].shortLabel}
-                    </Badge>
-                  </div>
+              {recentSubmissions.map((item) => {
+                const isItemLoading = loadingSubmissionId === item.id;
+                const isActive = activeSubmissionId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => handleLoadSavedSubmission(item.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleLoadSavedSubmission(item.id);
+                      }
+                    }}
+                    className={`flex flex-wrap items-center justify-between gap-3 rounded px-2 py-2.5 text-xs transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-[#EBF7B8]/40 dark:bg-[#C6F52A]/[0.06]"
+                        : "hover:bg-[#F6F7F6] dark:hover:bg-[#121614]"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#4D6B00] dark:text-[#C6F52A]" />
+                      <span className="truncate font-mono font-medium text-[#111512] dark:text-[#F5F5F5]">
+                        {item.fileName}
+                      </span>
+                      <Badge variant={item.detectedLanguage}>
+                        {LANGUAGE_DESCRIPTORS[item.detectedLanguage].shortLabel}
+                      </Badge>
+                      {item.aiReview?.status === "completed" && (
+                        <Badge variant="primary">AI</Badge>
+                      )}
+                    </div>
 
-                  <div className="flex items-center gap-3 font-mono text-[11px]">
-                    <span className="text-rose-600 dark:text-[#FF7A7A]">
-                      {item.errorCount}E
-                    </span>
-                    <span className="text-amber-600 dark:text-[#FACC15]">
-                      {item.warningCount}W
-                    </span>
-                    <span className="text-[#4D6B00] dark:text-[#C6F52A]">
-                      {item.qualityScore ?? "--"}/100
-                    </span>
-                    <span className="hidden text-[#6E7470] sm:inline">
-                      {new Date(item.createdAt).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                      })}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Delete submission ${item.fileName}`}
-                      onClick={(e) => handleDeleteSubmission(e, item.id)}
-                      className="rounded p-1 text-[#6E7470] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-[#FF5C5C]/10 dark:hover:text-[#FF7A7A] cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex items-center gap-3 font-mono text-[11px]">
+                      <span className="text-rose-600 dark:text-[#FF7A7A]">
+                        {item.errorCount}E
+                      </span>
+                      <span className="text-amber-600 dark:text-[#FACC15]">
+                        {item.warningCount}W
+                      </span>
+                      <span className="text-[#4D6B00] dark:text-[#C6F52A]">
+                        {item.qualityScore ?? "--"}/100
+                      </span>
+                      <span className="hidden text-[#6E7470] sm:inline">
+                        {new Date(item.createdAt).toLocaleDateString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isItemLoading}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLoadSavedSubmission(item.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-[#D4D8D5] bg-white px-2 py-1 font-sans text-[11px] font-medium text-[#181C19] transition-colors hover:bg-[#ECEEEC] disabled:opacity-70 dark:border-[#292D2A] dark:bg-[#080A09] dark:text-[#F5F5F5] dark:hover:bg-[#141816] cursor-pointer"
+                      >
+                        {isItemLoading ? (
+                          <>
+                            <Loader2 className="h-3 w-3 animate-spin text-[#4D6B00] dark:text-[#C6F52A]" />
+                            Loading...
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="h-3 w-3" />
+                            View
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete submission ${item.fileName}`}
+                        onClick={(e) => handleDeleteSubmission(e, item.id)}
+                        className="rounded p-1 text-[#6E7470] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-[#FF5C5C]/10 dark:hover:text-[#FF7A7A] cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>
