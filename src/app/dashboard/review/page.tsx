@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   FileCode2,
   FilePlus2,
+  MonitorPlay,
   Play,
   Upload,
   ClipboardPaste,
@@ -38,6 +39,7 @@ import {
   PersistedEditorDraft,
   SAVED_EDITOR_DRAFT_KEY,
 } from "@/lib/editor/draftHelpers";
+import { buildSandboxedHtmlDocument } from "@/lib/editor/htmlPreview";
 import {
   Card,
   CardContent,
@@ -55,6 +57,10 @@ import {
   AIReviewPanel,
   AIReviewPanelStatus,
 } from "@/components/editor/AIReviewPanel";
+import {
+  HtmlPreviewPanel,
+  HtmlPreviewSnapshot,
+} from "@/components/editor/HtmlPreviewPanel";
 
 type InputMode = "paste" | "upload";
 
@@ -106,7 +112,14 @@ export default function NewCodeReviewPage() {
   const [migrationPending, setMigrationPending] = useState(false);
 
   // Phase 4: AI Code Review state (strictly separate from static analysis)
-  const [resultsTab, setResultsTab] = useState<"static" | "ai">("static");
+  const [resultsTab, setResultsTab] = useState<"static" | "ai" | "preview">(
+    "static"
+  );
+  // HTML Live Preview state (explicit Run HTML / Refresh Preview triggers only)
+  const [previewSnapshot, setPreviewSnapshot] =
+    useState<HtmlPreviewSnapshot | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewVersionRef = useRef(0);
   const [aiFocus, setAiFocus] = useState<AIReviewFocus>("balanced");
   const [aiConsentGranted, setAiConsentGranted] = useState(false);
   const [aiStatus, setAiStatus] = useState<AIReviewPanelStatus>("idle");
@@ -240,6 +253,11 @@ export default function NewCodeReviewPage() {
     setPersistenceNotice(null);
     setPersisted(false);
     setUploadedFile(null);
+    setPreviewSnapshot(null);
+    setPreviewError(null);
+    if (nextLang !== "html" && resultsTab === "preview") {
+      setResultsTab("static");
+    }
 
     if (!code.trim() || code === prevDescriptor.sampleCode) {
       setCode(nextDescriptor.sampleCode);
@@ -265,6 +283,8 @@ export default function NewCodeReviewPage() {
     setAnalysisResult(null);
     setPersisted(false);
     setPersistenceNotice(null);
+    setPreviewSnapshot(null);
+    setPreviewError(null);
   };
 
   const handleAnalyze = async () => {
@@ -371,6 +391,11 @@ export default function NewCodeReviewPage() {
       setPersisted(true);
       setPersistenceNotice(null);
       setActiveSubmissionId(sub.id);
+      setPreviewSnapshot(null);
+      setPreviewError(null);
+      if (sub.detectedLanguage !== "html") {
+        setResultsTab((prev) => (prev === "preview" ? "static" : prev));
+      }
       setAnalysisResult({
         language: sub.detectedLanguage,
         languageSource: sub.languageSource,
@@ -665,6 +690,8 @@ export default function NewCodeReviewPage() {
     setAiStatus("idle");
     setAiErrorMessage(null);
     setResultsTab("static");
+    setPreviewSnapshot(null);
+    setPreviewError(null);
     setSavedSnapshot({ language, fileName: freshFileName, code: "" });
     setConfirmNewOpen(false);
     setToast({
@@ -749,6 +776,30 @@ export default function NewCodeReviewPage() {
     });
   }, []);
 
+  const handleRunHtmlPreview = useCallback(() => {
+    if (language !== "html") return;
+    setResultsTab("preview");
+    const built = buildSandboxedHtmlDocument(code);
+    if (!built.ok) {
+      setPreviewError(built.message);
+      setPreviewSnapshot(null);
+      return;
+    }
+    previewVersionRef.current += 1;
+    setPreviewError(null);
+    setPreviewSnapshot({
+      srcDoc: built.srcDoc,
+      version: previewVersionRef.current,
+      ranAt: new Date().toISOString(),
+      fileName: fileName.trim() || getDefaultFileName("html"),
+    });
+  }, [language, code, fileName]);
+
+  const handleClearHtmlPreview = useCallback(() => {
+    setPreviewSnapshot(null);
+    setPreviewError(null);
+  }, []);
+
   return (
     <div className="space-y-6">
       {/* Page Header & Controls */}
@@ -788,6 +839,18 @@ export default function NewCodeReviewPage() {
               }))}
             />
           </div>
+
+          {language === "html" && (
+            <Button
+              variant="primary"
+              size="md"
+              onClick={handleRunHtmlPreview}
+              title="Render current HTML, CSS, and client-side JS in a sandboxed Live Preview"
+            >
+              <MonitorPlay className="h-3.5 w-3.5" />
+              Run HTML
+            </Button>
+          )}
 
           <Button
             variant="primary"
@@ -912,16 +975,18 @@ export default function NewCodeReviewPage() {
               setAnalysisResult(null);
               setPersisted(false);
               setPersistenceNotice(null);
+              setPreviewSnapshot(null);
+              setPreviewError(null);
             }}
           />
         </div>
 
         <div className="space-y-3 xl:col-span-5">
-          {/* Segmented Static vs AI Source Switcher (keeps scores strictly separate) */}
+          {/* Segmented Static / AI / HTML Live Preview Source Switcher */}
           <div
             className="flex items-center gap-1 rounded-md border border-[#DCDFD9] bg-white p-1 dark:border-[#292D2A] dark:bg-[#0D100E]"
             role="tablist"
-            aria-label="Analysis results source"
+            aria-label="Analysis results and preview source"
           >
             <button
               type="button"
@@ -953,6 +1018,21 @@ export default function NewCodeReviewPage() {
                 ? ` (${aiReview.qualityScore}/100)`
                 : ""}
             </button>
+            {language === "html" && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resultsTab === "preview"}
+                onClick={() => setResultsTab("preview")}
+                className={`flex-1 rounded px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                  resultsTab === "preview"
+                    ? "bg-[#C6F52A] font-semibold text-[#080A09]"
+                    : "text-[#5E645F] hover:text-[#111512] dark:text-[#A0A5A1] dark:hover:text-[#F5F5F5]"
+                }`}
+              >
+                Live Preview
+              </button>
+            )}
           </div>
 
           {resultsTab === "static" ? (
@@ -964,7 +1044,7 @@ export default function NewCodeReviewPage() {
               persistenceNotice={persistenceNotice}
               onSelectFinding={handleSelectFinding}
             />
-          ) : (
+          ) : resultsTab === "ai" ? (
             <AIReviewPanel
               submissionId={activeSubmissionId}
               status={aiStatus}
@@ -976,6 +1056,13 @@ export default function NewCodeReviewPage() {
               onConsentChange={setAiConsentGranted}
               onRunReview={handleRunAiReview}
               onSelectFinding={handleSelectAiFinding}
+            />
+          ) : (
+            <HtmlPreviewPanel
+              snapshot={previewSnapshot}
+              errorMessage={previewError}
+              onRefresh={handleRunHtmlPreview}
+              onClear={handleClearHtmlPreview}
             />
           )}
         </div>
