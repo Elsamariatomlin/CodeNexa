@@ -6,6 +6,8 @@ import {
   AlertTriangle,
   ArrowDown,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Info,
   Loader2,
@@ -121,8 +123,11 @@ export const ReviewDetailModal = React.memo(function ReviewDetailModal({
   );
   const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
   const [aiHighlighted, setAiHighlighted] = useState(false);
+  const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
+  const [activeFindingIdx, setActiveFindingIdx] = useState<number>(0);
   const aiAbortRef = useRef<AbortController | null>(null);
   const aiSectionRef = useRef<HTMLElement | null>(null);
+  const codeViewerRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
 
   const activeId = submissionDetail?.id ?? submissionSummary?.id ?? null;
@@ -146,6 +151,8 @@ export const ReviewDetailModal = React.memo(function ReviewDetailModal({
     aiAbortRef.current?.abort();
     clearHighlightTimer();
     setAiHighlighted(false);
+    setHighlightedLine(null);
+    setActiveFindingIdx(0);
     setSourceFilter("all");
     setAiConsentGranted(false);
     setAiErrorMessage(null);
@@ -172,6 +179,17 @@ export const ReviewDetailModal = React.memo(function ReviewDetailModal({
       setAiStatus("idle");
     }
   }, [activeId, submissionDetail?.aiReviewDetail, clearHighlightTimer]);
+
+  const focusSourceLine = useCallback((line: number) => {
+    setHighlightedLine(line);
+    window.requestAnimationFrame(() => {
+      const container = codeViewerRef.current;
+      const row = container?.querySelector(`[data-line="${line}"]`);
+      if (row instanceof HTMLElement) {
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }, []);
 
   const handleJumpToAiReview = useCallback(() => {
     const prefersReducedMotion =
@@ -348,6 +366,27 @@ export const ReviewDetailModal = React.memo(function ReviewDetailModal({
     const sourceLines = submissionDetail
       ? submissionDetail.sourceCode.replace(/\r\n/g, "\n").split("\n")
       : [];
+
+    // Combined navigable list of finding line anchors for Prev / Next stepping
+    const navigableFindings: Array<{ line: number; source: "static" | "ai"; label: string }> =
+      submissionDetail
+        ? [
+            ...(sourceFilter === "ai"
+              ? []
+              : submissionDetail.findings.map((f) => ({
+                  line: f.line,
+                  source: "static" as const,
+                  label: f.ruleId,
+                }))),
+            ...(sourceFilter === "static"
+              ? []
+              : (aiReview?.findings ?? []).map((f) => ({
+                  line: f.line,
+                  source: "ai" as const,
+                  label: `AI:${f.category}`,
+                }))),
+          ]
+        : [];
 
     const showStatic = sourceFilter === "all" || sourceFilter === "static";
     const showAi = sourceFilter === "all" || sourceFilter === "ai";
@@ -528,32 +567,88 @@ export const ReviewDetailModal = React.memo(function ReviewDetailModal({
             </div>
           ) : submissionDetail ? (
             <>
-              {/* Saved Source Code */}
+              {/* Saved Source Code with Line Highlighting & Finding Navigation */}
               <div>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-[#6E7470]">
                     Submitted Source Code ({sourceLines.length}{" "}
                     {sourceLines.length === 1 ? "line" : "lines"})
                   </h3>
-                  {submissionDetail.analysisDurationMs !== null && (
-                    <span className="font-mono text-[10px] text-[#6E7470]">
-                      Static analyzed in {submissionDetail.analysisDurationMs} ms
-                    </span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {navigableFindings.length > 0 && (
+                      <div className="inline-flex items-center gap-1 font-mono text-[10px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextIdx =
+                              (activeFindingIdx - 1 + navigableFindings.length) %
+                              navigableFindings.length;
+                            setActiveFindingIdx(nextIdx);
+                            focusSourceLine(navigableFindings[nextIdx].line);
+                          }}
+                          aria-label="Previous finding line"
+                          className="inline-flex items-center rounded border border-[#D4D8D5] bg-white px-1.5 py-0.5 text-[#181C19] hover:bg-[#ECEEEC] dark:border-[#292D2A] dark:bg-[#0D100E] dark:text-[#F5F5F5] dark:hover:bg-[#171C19] cursor-pointer"
+                        >
+                          <ChevronLeft className="h-3 w-3" />
+                        </button>
+                        <span className="px-1 text-[#5E645F] dark:text-[#A0A5A1]">
+                          Finding {Math.min(activeFindingIdx + 1, navigableFindings.length)}/{navigableFindings.length}
+                          {highlightedLine ? ` · L${highlightedLine}` : ""}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextIdx =
+                              (activeFindingIdx + 1) % navigableFindings.length;
+                            setActiveFindingIdx(nextIdx);
+                            focusSourceLine(navigableFindings[nextIdx].line);
+                          }}
+                          aria-label="Next finding line"
+                          className="inline-flex items-center rounded border border-[#D4D8D5] bg-white px-1.5 py-0.5 text-[#181C19] hover:bg-[#ECEEEC] dark:border-[#292D2A] dark:bg-[#0D100E] dark:text-[#F5F5F5] dark:hover:bg-[#171C19] cursor-pointer"
+                        >
+                          <ChevronRight className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                    {submissionDetail.analysisDurationMs !== null && (
+                      <span className="font-mono text-[10px] text-[#6E7470]">
+                        Static: {submissionDetail.analysisDurationMs}ms
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-2 max-h-64 overflow-auto rounded-md border border-[#292D2A] bg-[#080A09] p-3 font-mono text-xs leading-relaxed text-[#D6DBD7]">
+                <div
+                  ref={codeViewerRef}
+                  className="mt-2 max-h-64 overflow-auto rounded-md border border-[#292D2A] bg-[#080A09] p-3 font-mono text-xs leading-relaxed text-[#D6DBD7]"
+                >
                   <table className="w-full border-collapse">
                     <tbody>
-                      {sourceLines.map((line, index) => (
-                        <tr key={index}>
-                          <td className="select-none pr-4 text-right align-top text-[#5E645F]">
-                            {index + 1}
-                          </td>
-                          <td className="whitespace-pre text-[#E5EAE6]">
-                            {line || " "}
-                          </td>
-                        </tr>
-                      ))}
+                      {sourceLines.map((line, index) => {
+                        const lineNo = index + 1;
+                        const isHighlighted = highlightedLine === lineNo;
+                        return (
+                          <tr
+                            key={index}
+                            data-line={lineNo}
+                            className={
+                              isHighlighted ? "bg-[#C6F52A]/15" : undefined
+                            }
+                          >
+                            <td
+                              className={`select-none pr-4 text-right align-top ${
+                                isHighlighted
+                                  ? "font-semibold text-[#C6F52A]"
+                                  : "text-[#5E645F]"
+                              }`}
+                            >
+                              {lineNo}
+                            </td>
+                            <td className="whitespace-pre text-[#E5EAE6]">
+                              {line || " "}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -621,7 +716,16 @@ export const ReviewDetailModal = React.memo(function ReviewDetailModal({
                       {submissionDetail.findings.map((finding, index) => (
                         <div
                           key={finding.id || `${finding.ruleId}-${index}`}
-                          className="rounded-md border border-[#E2E5E2] bg-white p-4 dark:border-[#292D2A] dark:bg-[#0A0D0B]"
+                          onClick={() => focusSourceLine(finding.line)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              focusSourceLine(finding.line);
+                            }
+                          }}
+                          className="rounded-md border border-[#E2E5E2] bg-white p-4 transition-colors hover:border-[#C6F52A]/60 dark:border-[#292D2A] dark:bg-[#0A0D0B] dark:hover:border-[#C6F52A]/45 cursor-pointer"
                         >
                           <div className="flex flex-wrap items-start justify-between gap-2">
                             <div className="flex items-start gap-2">
@@ -718,8 +822,8 @@ export const ReviewDetailModal = React.memo(function ReviewDetailModal({
                     consentGranted={aiConsentGranted}
                     onConsentChange={setAiConsentGranted}
                     onRunReview={handleRunAiReview}
-                    onSelectFinding={() => {
-                      // Modal displays line-numbered source above
+                    onSelectFinding={(finding) => {
+                      focusSourceLine(finding.line);
                     }}
                   />
                 </section>

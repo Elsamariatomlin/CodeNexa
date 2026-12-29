@@ -8,11 +8,17 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
-import { AlertCircle, Loader2, Plus, RefreshCw } from "lucide-react";
+import {
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
 import {
   AnalysisLanguage,
   AnalysisStatus,
-  LANGUAGE_DESCRIPTORS,
   PersistedAIReviewDetail,
   PersistedSubmissionDetail,
   PersistedSubmissionSummary,
@@ -22,28 +28,49 @@ import { Badge } from "@/components/ui/Badge";
 import { Modal } from "@/components/ui/Modal";
 import { Toast } from "@/components/ui/Toast";
 import {
+  ReviewAiFilter,
   ReviewFilters,
   ReviewSortOption,
 } from "@/components/reviews/ReviewFilters";
 import { ReviewTable } from "@/components/reviews/ReviewTable";
 import { ReviewDetailModal } from "@/components/reviews/ReviewDetailModal";
 
+const PAGE_SIZE = 10;
+
+interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
 export default function ReviewHistoryPage() {
   const [submissions, setSubmissions] = useState<PersistedSubmissionSummary[]>(
     []
   );
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: PAGE_SIZE,
+    total: 0,
+    totalPages: 1,
+  });
   const [isLoadingList, setIsLoadingList] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [migrationPending, setMigrationPending] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [languageFilter, setLanguageFilter] = useState<
     "all" | AnalysisLanguage
   >("all");
   const [statusFilter, setStatusFilter] = useState<"all" | AnalysisStatus>(
     "all"
   );
+  const [aiFilter, setAiFilter] = useState<ReviewAiFilter>("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [sortBy, setSortBy] = useState<ReviewSortOption>("newest");
+  const [page, setPage] = useState(1);
 
   // Modal & detail loading state
   const [viewingSummary, setViewingSummary] =
@@ -72,49 +99,83 @@ export default function ReviewHistoryPage() {
   const detailAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+      setPage(1);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
     return () => {
       detailAbortRef.current?.abort();
     };
   }, []);
 
-  const fetchSubmissions = useCallback(async (signal?: AbortSignal) => {
-    setIsLoadingList(true);
-    setListError(null);
-    try {
-      const response = await fetch("/api/submissions?limit=50", {
-        cache: "no-store",
-        signal,
-      });
-      const payload = (await response.json()) as {
-        submissions?: PersistedSubmissionSummary[];
-        migrationPending?: boolean;
-        message?: string;
-      };
+  const fetchSubmissions = useCallback(
+    async (signal?: AbortSignal) => {
+      setIsLoadingList(true);
+      setListError(null);
 
-      if (!response.ok) {
-        if (!signal?.aborted) {
-          setListError(
-            payload.message || "Unable to load your saved code reviews."
-          );
+      const params = new URLSearchParams();
+      params.set("limit", String(PAGE_SIZE));
+      params.set("page", String(page));
+      params.set("sort", sortBy);
+      if (debouncedSearch) params.set("search", debouncedSearch);
+      if (languageFilter !== "all") params.set("language", languageFilter);
+      if (statusFilter !== "all") params.set("status", statusFilter);
+      if (dateFrom) params.set("from", dateFrom);
+      if (dateTo) params.set("to", dateTo);
+
+      try {
+        const response = await fetch(`/api/submissions?${params.toString()}`, {
+          cache: "no-store",
+          signal,
+        });
+        const payload = (await response.json()) as {
+          submissions?: PersistedSubmissionSummary[];
+          pagination?: PaginationMeta;
+          migrationPending?: boolean;
+          message?: string;
+        };
+
+        if (!response.ok) {
+          if (!signal?.aborted) {
+            setListError(
+              payload.message || "Unable to load your saved code reviews."
+            );
+          }
+          return;
         }
-        return;
-      }
 
-      if (!signal?.aborted) {
-        setSubmissions(payload.submissions ?? []);
-        setMigrationPending(Boolean(payload.migrationPending));
+        if (!signal?.aborted) {
+          setSubmissions(payload.submissions ?? []);
+          setMigrationPending(Boolean(payload.migrationPending));
+          if (payload.pagination) {
+            setPagination(payload.pagination);
+          } else {
+            const total = payload.submissions?.length ?? 0;
+            setPagination({
+              page,
+              limit: PAGE_SIZE,
+              total,
+              totalPages: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+            });
+          }
+        }
+      } catch (err) {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setListError(
+          "Network error while loading your saved code reviews. Please try again."
+        );
+      } finally {
+        if (!signal?.aborted) {
+          setIsLoadingList(false);
+        }
       }
-    } catch (err) {
-      if ((err as { name?: string })?.name === "AbortError") return;
-      setListError(
-        "Network error while loading your saved code reviews. Please try again."
-      );
-    } finally {
-      if (!signal?.aborted) {
-        setIsLoadingList(false);
-      }
-    }
-  }, []);
+    },
+    [page, sortBy, debouncedSearch, languageFilter, statusFilter, dateFrom, dateTo]
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -126,50 +187,18 @@ export default function ReviewHistoryPage() {
     searchQuery.trim() !== "" ||
     languageFilter !== "all" ||
     statusFilter !== "all" ||
+    aiFilter !== "all" ||
+    dateFrom !== "" ||
+    dateTo !== "" ||
     sortBy !== "newest";
 
-  const filteredSubmissions = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-
-    const filtered = submissions.filter((sub) => {
-      if (languageFilter !== "all" && sub.detectedLanguage !== languageFilter) {
-        return false;
-      }
-      if (statusFilter !== "all" && sub.analysisStatus !== statusFilter) {
-        return false;
-      }
-      if (query) {
-        const langLabel =
-          LANGUAGE_DESCRIPTORS[sub.detectedLanguage]?.label ??
-          sub.detectedLanguage;
-        const haystack =
-          `${sub.fileName} ${sub.detectedLanguage} ${langLabel} ${sub.analyzerEngine} ${sub.summary ?? ""}`.toLowerCase();
-        if (!haystack.includes(query)) return false;
-      }
-      return true;
-    });
-
-    return [...filtered].sort((a, b) => {
-      const aIssues = a.errorCount + a.warningCount + a.infoCount;
-      const bIssues = b.errorCount + b.warningCount + b.infoCount;
-      const aScore = a.qualityScore ?? -1;
-      const bScore = b.qualityScore ?? -1;
-      const aDate = a.analyzedAt ?? a.createdAt;
-      const bDate = b.analyzedAt ?? b.createdAt;
-
-      switch (sortBy) {
-        case "score_desc":
-          return bScore - aScore;
-        case "score_asc":
-          return aScore - bScore;
-        case "issues_desc":
-          return bIssues - aIssues;
-        case "newest":
-        default:
-          return bDate.localeCompare(aDate);
-      }
-    });
-  }, [submissions, searchQuery, languageFilter, statusFilter, sortBy]);
+  const visibleSubmissions = useMemo(() => {
+    if (aiFilter === "all") return submissions;
+    if (aiFilter === "with_ai") {
+      return submissions.filter((s) => s.aiReview?.status === "completed");
+    }
+    return submissions.filter((s) => s.aiReview?.status !== "completed");
+  }, [submissions, aiFilter]);
 
   const loadSubmissionDetail = useCallback(
     async (submission: PersistedSubmissionSummary, forceRefresh = false) => {
@@ -187,7 +216,6 @@ export default function ReviewHistoryPage() {
         }
       }
 
-      // Cancel any superseded in-flight request
       detailAbortRef.current?.abort();
       const controller = new AbortController();
       detailAbortRef.current = controller;
@@ -320,6 +348,10 @@ export default function ReviewHistoryPage() {
 
       detailCacheRef.current.delete(target.id);
       setSubmissions((prev) => prev.filter((item) => item.id !== target.id));
+      setPagination((prev) => ({
+        ...prev,
+        total: Math.max(0, prev.total - 1),
+      }));
       if (viewingSummary?.id === target.id) {
         handleCloseView();
       }
@@ -340,9 +372,14 @@ export default function ReviewHistoryPage() {
 
   const handleResetFilters = () => {
     setSearchQuery("");
+    setDebouncedSearch("");
     setLanguageFilter("all");
     setStatusFilter("all");
+    setAiFilter("all");
+    setDateFrom("");
+    setDateTo("");
     setSortBy("newest");
+    setPage(1);
   };
 
   return (
@@ -355,12 +392,12 @@ export default function ReviewHistoryPage() {
               Code Review History
             </h2>
             <Badge variant="default">
-              {filteredSubmissions.length} of {submissions.length}
+              {visibleSubmissions.length} shown · {pagination.total} total
             </Badge>
           </div>
           <p className="mt-0.5 text-xs text-[#5E645F] sm:text-sm dark:text-[#A0A5A1]">
-            Search, filter, inspect, or delete your saved static analysis
-            reports from Supabase.
+            Search, filter by language/status/date, and inspect both Static
+            Analysis and AI Review reports.
           </p>
         </div>
 
@@ -424,11 +461,32 @@ export default function ReviewHistoryPage() {
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         languageFilter={languageFilter}
-        onLanguageChange={setLanguageFilter}
+        onLanguageChange={(val) => {
+          setLanguageFilter(val);
+          setPage(1);
+        }}
         statusFilter={statusFilter}
-        onStatusChange={setStatusFilter}
+        onStatusChange={(val) => {
+          setStatusFilter(val);
+          setPage(1);
+        }}
+        aiFilter={aiFilter}
+        onAiFilterChange={setAiFilter}
+        dateFrom={dateFrom}
+        onDateFromChange={(val) => {
+          setDateFrom(val);
+          setPage(1);
+        }}
+        dateTo={dateTo}
+        onDateToChange={(val) => {
+          setDateTo(val);
+          setPage(1);
+        }}
         sortBy={sortBy}
-        onSortChange={setSortBy}
+        onSortChange={(val) => {
+          setSortBy(val);
+          setPage(1);
+        }}
         onResetFilters={handleResetFilters}
         hasActiveFilters={hasActiveFilters}
       />
@@ -446,12 +504,46 @@ export default function ReviewHistoryPage() {
         </div>
       ) : (
         <ReviewTable
-          submissions={filteredSubmissions}
+          submissions={visibleSubmissions}
           loadingSubmissionId={loadingSubmissionId}
           hasActiveFilters={hasActiveFilters}
           onView={handleViewSubmission}
           onRequestDelete={handleRequestDelete}
         />
+      )}
+
+      {/* Server-Backed Pagination Controls */}
+      {pagination.totalPages > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#DCDFD9] bg-white px-4 py-3 text-xs dark:border-[#292D2A] dark:bg-[#0D100E]">
+          <span className="font-mono text-[#5E645F] dark:text-[#A0A5A1]">
+            Page {pagination.page} of {pagination.totalPages} ({pagination.total}{" "}
+            total submissions)
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={pagination.page <= 1 || isLoadingList}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Previous
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                pagination.page >= pagination.totalPages || isLoadingList
+              }
+              onClick={() =>
+                setPage((p) => Math.min(pagination.totalPages, p + 1))
+              }
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </div>
       )}
 
       {/* View Detail Modal (backed by GET /api/submissions/[id]) */}
@@ -472,7 +564,7 @@ export default function ReviewHistoryPage() {
           if (!isDeleting) setDeletingSubmission(null);
         }}
         title="Delete saved review?"
-        description="This permanently removes the submission and its static analysis report from your account."
+        description="This permanently removes the submission and its static & AI review reports from your account."
         maxWidthClass="max-w-md"
         footer={
           <>

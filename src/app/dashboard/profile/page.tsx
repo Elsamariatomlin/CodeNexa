@@ -14,7 +14,7 @@ import {
   Shield,
   User,
 } from "lucide-react";
-import { MOCK_REVIEWS } from "@/data/mockData";
+import { DashboardAnalyticsPayload } from "@/lib/analytics/types";
 import { SupportedLanguage } from "@/types";
 import { useAuth } from "@/context/AuthContext";
 import { createClient } from "@/lib/supabase/client";
@@ -51,10 +51,31 @@ export default function ProfilePage() {
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isSendingReset, setIsSendingReset] = useState(false);
+  const [accountStats, setAccountStats] = useState<{
+    totalSubmissions: number;
+    avgStaticScore: number | null;
+  } | null>(null);
   const [toast, setToast] = useState<{
     type: "success" | "info" | "error";
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/analytics?range=all", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: DashboardAnalyticsPayload | null) => {
+        if (!payload?.kpis) return;
+        setAccountStats({
+          totalSubmissions: payload.kpis.totalSubmissions,
+          avgStaticScore: payload.kpis.avgStaticScore,
+        });
+      })
+      .catch(() => {
+        // Keep profile usable even if analytics endpoint fails
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     setFullName(profile.full_name);
@@ -209,18 +230,21 @@ export default function ProfilePage() {
             <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[#E6E9E6] pt-5 text-center dark:border-[#292D2A]">
               <div className="rounded-md border border-[#E2E5E2] bg-[#F6F7F6] p-3 dark:border-[#292D2A] dark:bg-[#080A09]">
                 <p className="font-mono text-lg font-semibold text-[#111512] dark:text-[#F5F5F5]">
-                  {MOCK_REVIEWS.length}
+                  {accountStats ? accountStats.totalSubmissions : "—"}
                 </p>
                 <p className="text-[11px] text-[#5E645F] dark:text-[#A0A5A1]">
-                  Sample Reviews
+                  Submissions
                 </p>
               </div>
               <div className="rounded-md border border-[#E2E5E2] bg-[#F6F7F6] p-3 dark:border-[#292D2A] dark:bg-[#080A09]">
                 <p className="font-mono text-lg font-semibold text-[#4D6B00] dark:text-[#C6F52A]">
-                  84%
+                  {accountStats?.avgStaticScore !== null &&
+                  accountStats?.avgStaticScore !== undefined
+                    ? `${accountStats.avgStaticScore}%`
+                    : "—"}
                 </p>
                 <p className="text-[11px] text-[#5E645F] dark:text-[#A0A5A1]">
-                  Avg. Score
+                  Avg. Static
                 </p>
               </div>
             </div>

@@ -474,7 +474,7 @@ test("14. Review History uses live Supabase submissions API with zero mock data 
   );
   assert.doesNotMatch(historyPage, /MOCK_REVIEWS/, "Review History must not use MOCK_REVIEWS");
   assert.doesNotMatch(historyPage, /@\/data\/mockData/, "Review History must not import mockData");
-  assert.match(historyPage, /\/api\/submissions\?limit=/, "Review History must load from /api/submissions");
+  assert.match(historyPage, /\/api\/submissions\?(?:limit=|\$\{params\.toString\(\)\})/, "Review History must load from /api/submissions");
   assert.match(historyPage, /\/api\/submissions\/\$\{submission\.id\}/, "View must fetch from /api/submissions/[id]");
   assert.match(historyPage, /method:\s*"DELETE"/, "Delete must call DELETE /api/submissions/[id]");
 
