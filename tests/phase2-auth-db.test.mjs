@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, ".test-dist");
 
-// Compile pure TS auth & config modules so tests execute real production code
+// Compile pure TS auth, config & origin modules so tests execute real production code
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 execFileSync(
   process.execPath,
@@ -16,6 +16,7 @@ execFileSync(
     path.join(ROOT, "node_modules", "typescript", "bin", "tsc"),
     path.join(ROOT, "src", "lib", "auth", "validation.ts"),
     path.join(ROOT, "src", "lib", "supabase", "config.ts"),
+    path.join(ROOT, "src", "lib", "security", "origin.ts"),
     "--outDir",
     OUT_DIR,
     "--module",
@@ -33,6 +34,9 @@ const validation = await import(
 );
 const config = await import(
   pathToFileURL(path.join(OUT_DIR, "supabase", "config.js")).href
+);
+const origin = await import(
+  pathToFileURL(path.join(OUT_DIR, "security", "origin.js")).href
 );
 
 function walkFiles(dir) {
@@ -148,6 +152,162 @@ test("Password reset validation enforces length and confirmation match", () => {
   });
   assert.ok(bad.password);
   assert.ok(bad.confirmPassword);
+});
+
+test("Password reset redirect URL uses canonical production origin in production and preserves localhost in local dev", () => {
+  assert.equal(
+    origin.getPasswordResetRedirectUrl("https://code-nexa-three.vercel.app", undefined),
+    "https://code-nexa-three.vercel.app/reset-password"
+  );
+  assert.equal(
+    origin.getPasswordResetRedirectUrl("https://preview-123.vercel.app", undefined),
+    "https://code-nexa-three.vercel.app/reset-password"
+  );
+  assert.equal(
+    origin.getPasswordResetRedirectUrl(
+      "https://code-nexa-three.vercel.app",
+      "https://custom.codenexa.dev/"
+    ),
+    "https://custom.codenexa.dev/reset-password"
+  );
+  assert.equal(
+    origin.getPasswordResetRedirectUrl("http://localhost:3000", undefined),
+    "http://localhost:3000/reset-password"
+  );
+  assert.equal(
+    origin.getPasswordResetRedirectUrl("http://127.0.0.1:3001", undefined),
+    "http://127.0.0.1:3001/reset-password"
+  );
+  assert.equal(
+    origin.getPasswordResetRedirectUrl(undefined, undefined),
+    "https://code-nexa-three.vercel.app/reset-password"
+  );
+  // Misconfigured localhost NEXT_PUBLIC_SITE_URL must never override a non-local HTTPS origin
+  assert.equal(
+    origin.getPasswordResetRedirectUrl(
+      "https://code-nexa-three.vercel.app",
+      "http://localhost:3000"
+    ),
+    "https://code-nexa-three.vercel.app/reset-password"
+  );
+  assert.equal(
+    origin.getPasswordResetRedirectUrl(
+      "https://preview-abc.vercel.app",
+      "http://127.0.0.1:3000"
+    ),
+    "https://code-nexa-three.vercel.app/reset-password"
+  );
+  // Localhost dev origin remains preserved even when configured to localhost
+  assert.equal(
+    origin.getPasswordResetRedirectUrl(
+      "http://localhost:3000",
+      "http://localhost:3000"
+    ),
+    "http://localhost:3000/reset-password"
+  );
+  // Production SSR (no window origin) must not leak localhost NEXT_PUBLIC_SITE_URL
+  const prevNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = "production";
+    assert.equal(
+      origin.getPasswordResetRedirectUrl(undefined, "http://localhost:3000"),
+      "https://code-nexa-three.vercel.app/reset-password"
+    );
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
+});
+
+test("Email rate limit error explains hourly Supabase limit without hiding rate-limit wording", () => {
+  const emailLimitMsg = validation.formatAuthError("Email rate limit exceeded");
+  assert.match(emailLimitMsg, /too many attempts/i);
+  assert.match(emailLimitMsg, /hour/i);
+
+  const codeLimitMsg = validation.formatAuthError("over_email_send_rate_limit");
+  assert.match(codeLimitMsg, /too many attempts/i);
+  assert.match(codeLimitMsg, /hour/i);
+});
+
+test("Recovery error classification and URL parsing handle expired, invalid, and PKCE cross-browser errors", () => {
+  assert.equal(
+    validation.parseRecoveryUrlError("?error=link_expired"),
+    "link_expired"
+  );
+  assert.equal(
+    validation.parseRecoveryUrlError("", "#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired"),
+    "link_expired"
+  );
+  assert.equal(
+    validation.parseRecoveryUrlError("?error=invalid_recovery_link"),
+    "invalid_recovery_link"
+  );
+  assert.equal(
+    validation.parseRecoveryUrlError("?error=access_denied&error_code=bad_code"),
+    "invalid_recovery_link"
+  );
+  assert.equal(validation.parseRecoveryUrlError("?code=abc123", ""), null);
+
+  assert.equal(
+    validation.classifyRecoveryFailure({
+      code: "pkce_code_verifier_not_found",
+      message: "PKCE code verifier not found in storage.",
+    }),
+    "pkce_mismatch"
+  );
+  assert.match(
+    validation.getRecoveryErrorMessage("pkce_mismatch"),
+    /same browser/i
+  );
+  assert.match(
+    validation.getRecoveryErrorMessage("link_expired"),
+    /expired/i
+  );
+  assert.match(
+    validation.getRecoveryErrorMessage("invalid_recovery_link"),
+    /invalid/i
+  );
+});
+
+test("Forgot password, profile reset, auth/confirm, and reset-password pages wire canonical redirect and recovery token handling", () => {
+  const forgotPage = fs.readFileSync(
+    path.join(ROOT, "src", "app", "forgot-password", "page.tsx"),
+    "utf8"
+  );
+  assert.match(forgotPage, /getPasswordResetRedirectUrl\(window\.location\.origin\)/);
+  assert.doesNotMatch(forgotPage, /\/auth\/confirm\?next=\/reset-password/);
+
+  const profilePage = fs.readFileSync(
+    path.join(ROOT, "src", "app", "dashboard", "profile", "page.tsx"),
+    "utf8"
+  );
+  assert.match(profilePage, /getPasswordResetRedirectUrl\(window\.location\.origin\)/);
+  assert.doesNotMatch(profilePage, /\/auth\/confirm\?next=\/reset-password/);
+
+  const confirmRoute = fs.readFileSync(
+    path.join(ROOT, "src", "app", "auth", "confirm", "route.ts"),
+    "utf8"
+  );
+  assert.match(confirmRoute, /isRecoveryFlow/);
+  assert.match(confirmRoute, /\/reset-password\?error=/);
+
+  const resetPage = fs.readFileSync(
+    path.join(ROOT, "src", "app", "reset-password", "page.tsx"),
+    "utf8"
+  );
+  assert.match(resetPage, /parseRecoveryUrlError/);
+  assert.match(resetPage, /verifyOtp/);
+  assert.match(resetPage, /exchangeCodeForSession/);
+  assert.match(resetPage, /detectSessionInUrl:\s*false/);
+  assert.match(resetPage, /isSingleton:\s*false/);
+  assert.match(resetPage, /recoveryClientRef/);
+  assert.match(resetPage, /verificationPromiseRef/);
+  assert.match(resetPage, /stripRecoveryParamsFromUrl/);
+  assert.match(
+    resetPage,
+    /window\.history\.replaceState\(window\.history\.state,\s*"",\s*clean\)/
+  );
+  assert.match(resetPage, /supabase\.auth\.updateUser\(\{ password \}\)/);
 });
 
 // ---------------------------------------------------------------------------

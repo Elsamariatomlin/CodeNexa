@@ -20,6 +20,7 @@ import { useAuth } from "@/context/AuthContext";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { formatAuthError, getInitials } from "@/lib/auth/validation";
+import { getPasswordResetRedirectUrl } from "@/lib/security/origin";
 import {
   Card,
   CardHeader,
@@ -148,10 +149,10 @@ export default function ProfilePage() {
     try {
       const supabase = createClient();
       const { error } = await supabase.auth.resetPasswordForEmail(user.email, {
-        redirectTo: `${window.location.origin}/auth/confirm?next=/reset-password`,
+        redirectTo: getPasswordResetRedirectUrl(window.location.origin),
       });
       if (error) {
-        setToast({ type: "error", message: formatAuthError(error.message) });
+        setToast({ type: "error", message: formatAuthError(error.message, error.code) });
         return;
       }
       setToast({

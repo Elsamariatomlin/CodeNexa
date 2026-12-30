@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Eye, EyeOff, Loader2, Lock } from "lucide-react";
@@ -8,15 +8,62 @@ import { AuthLayout } from "@/components/layout/AuthLayout";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { Toast } from "@/components/ui/Toast";
+import { createBrowserClient } from "@supabase/ssr";
 import { createClient } from "@/lib/supabase/client";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
 import {
+  isSupabaseConfigured,
+  requireSupabaseEnv,
+} from "@/lib/supabase/config";
+import { Database } from "@/types/database";
+import {
+  classifyRecoveryFailure,
   formatAuthError,
+  getRecoveryErrorMessage,
+  parseRecoveryUrlError,
+  RecoveryErrorCode,
   validatePasswordResetInput,
 } from "@/lib/auth/validation";
 
+function stripRecoveryParamsFromUrl() {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  const sensitiveKeys = [
+    "code",
+    "token_hash",
+    "type",
+    "error",
+    "error_code",
+    "error_description",
+  ];
+  let changed = false;
+  for (const key of sensitiveKeys) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+  if (url.hash) {
+    url.hash = "";
+    changed = true;
+  }
+  if (changed) {
+    const clean = `${url.pathname}${url.search}`;
+    window.history.replaceState(window.history.state, "", clean);
+  }
+}
+
+type VerificationOutcome =
+  | { ok: true }
+  | { ok: false; errorCode: RecoveryErrorCode | null };
+
 export default function ResetPasswordPage() {
   const router = useRouter();
+  const recoveryClientRef = useRef<ReturnType<typeof createClient> | null>(
+    null
+  );
+  const verificationPromiseRef = useRef<Promise<VerificationOutcome> | null>(
+    null
+  );
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -34,52 +81,152 @@ export default function ResetPasswordPage() {
 
   useEffect(() => {
     let active = true;
-    const checkSession = async () => {
-      if (!isSupabaseConfigured()) {
-        if (active) {
-          setCheckingSession(false);
-          setHasRecoverySession(false);
-          setStatusBanner({
-            type: "error",
-            text: "Supabase environment variables are not configured. Copy .env.example to .env.local first.",
-          });
-        }
-        return;
+    let receivedRecoveryEvent = false;
+
+    if (!isSupabaseConfigured()) {
+      setCheckingSession(false);
+      setHasRecoverySession(false);
+      setStatusBanner({
+        type: "error",
+        text: getRecoveryErrorMessage("supabase_not_configured"),
+      });
+      return;
+    }
+
+    // When ?code= is present, create a recovery-scoped client with
+    // detectSessionInUrl: false so exchangeCodeForSession(code) runs strictly
+    // once and preserves the exact Supabase error instead of letting
+    // GoTrueClient delete the PKCE verifier on auto-exchange failure.
+    const supabase = (() => {
+      if (recoveryClientRef.current) return recoveryClientRef.current;
+      const hasCodeInUrl = new URLSearchParams(window.location.search).has(
+        "code"
+      );
+      if (hasCodeInUrl) {
+        const { url, publishableKey } = requireSupabaseEnv();
+        const client = createBrowserClient<Database>(url, publishableKey, {
+          isSingleton: false,
+          auth: { detectSessionInUrl: false },
+        });
+        recoveryClientRef.current = client;
+        return client;
       }
+      const client = createClient();
+      recoveryClientRef.current = client;
+      return client;
+    })();
 
-      const supabase = createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-
-      if (active) {
-        setHasRecoverySession(Boolean(user));
+    // Subscribe synchronously before any async session/token call so
+    // PASSWORD_RECOVERY and SIGNED_IN events are never missed.
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (
+        event === "PASSWORD_RECOVERY" ||
+        (event === "SIGNED_IN" && session?.user)
+      ) {
+        receivedRecoveryEvent = true;
+        stripRecoveryParamsFromUrl();
+        setStatusBanner(null);
+        setHasRecoverySession(true);
         setCheckingSession(false);
       }
+    });
 
-      const {
-        data: { subscription },
-      } = supabase.auth.onAuthStateChange((event, session) => {
-        if (!active) return;
-        if (
-          event === "PASSWORD_RECOVERY" ||
-          (event === "SIGNED_IN" && session?.user)
-        ) {
-          setHasRecoverySession(true);
-          setCheckingSession(false);
+    if (!verificationPromiseRef.current) {
+      verificationPromiseRef.current = (async (): Promise<VerificationOutcome> => {
+        const search = window.location.search;
+        const hash = window.location.hash;
+
+        const urlError = parseRecoveryUrlError(search, hash);
+        if (urlError) {
+          stripRecoveryParamsFromUrl();
+          return { ok: false, errorCode: urlError };
         }
+
+        const params = new URLSearchParams(search);
+        const tokenHash = params.get("token_hash");
+        const type = params.get("type");
+        const code = params.get("code");
+
+        if (tokenHash && type === "recovery") {
+          const { data, error } = await supabase.auth.verifyOtp({
+            type: "recovery",
+            token_hash: tokenHash,
+          });
+          stripRecoveryParamsFromUrl();
+          if (!error && data.session) {
+            return { ok: true };
+          }
+          return {
+            ok: false,
+            errorCode: classifyRecoveryFailure({
+              code: error?.code,
+              message: error?.message,
+            }),
+          };
+        }
+
+        if (code) {
+          const { data, error } =
+            await supabase.auth.exchangeCodeForSession(code);
+          stripRecoveryParamsFromUrl();
+          if (!error && data.session) {
+            return { ok: true };
+          }
+          return {
+            ok: false,
+            errorCode: classifyRecoveryFailure({
+              code: error?.code,
+              message: error?.message,
+            }),
+          };
+        }
+
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+
+        if (user) {
+          stripRecoveryParamsFromUrl();
+          return { ok: true };
+        }
+
+        return { ok: false, errorCode: null };
+      })();
+    }
+
+    verificationPromiseRef.current
+      .then((outcome) => {
+        if (!active) return;
+        if (outcome.ok || receivedRecoveryEvent) {
+          setHasRecoverySession(true);
+          setStatusBanner(null);
+        } else {
+          setHasRecoverySession(false);
+          if (outcome.errorCode) {
+            setStatusBanner({
+              type: "error",
+              text: getRecoveryErrorMessage(outcome.errorCode),
+            });
+          }
+        }
+        setCheckingSession(false);
+      })
+      .catch(() => {
+        if (!active || receivedRecoveryEvent) return;
+        setHasRecoverySession(false);
+        setStatusBanner({
+          type: "error",
+          text: getRecoveryErrorMessage("invalid_recovery_link"),
+        });
+        setCheckingSession(false);
       });
 
-      return subscription;
-    };
-
-    let sub: { unsubscribe: () => void } | undefined;
-    checkSession().then((subscription) => {
-      sub = subscription;
-    });
     return () => {
       active = false;
-      sub?.unsubscribe();
+      subscription.unsubscribe();
     };
   }, []);
 
@@ -117,7 +264,7 @@ export default function ResetPasswordPage() {
 
     setIsSubmitting(true);
     try {
-      const supabase = createClient();
+      const supabase = recoveryClientRef.current ?? createClient();
       const { error } = await supabase.auth.updateUser({ password });
 
       if (error) {

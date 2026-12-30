@@ -27,14 +27,6 @@ export async function GET(request: NextRequest) {
   const incomingError = searchParams.get("error");
   const incomingErrorCode = searchParams.get("error_code");
   const incomingErrorDesc = searchParams.get("error_description");
-
-  if (incomingError || incomingErrorCode) {
-    const errParam = isExpiredAuthError(incomingErrorCode, incomingErrorDesc)
-      ? "link_expired"
-      : "auth_verification_failed";
-    return NextResponse.redirect(`${origin}/login?error=${errParam}`);
-  }
-
   const tokenHash = searchParams.get("token_hash");
   const rawType = searchParams.get("type");
   const type =
@@ -45,6 +37,24 @@ export async function GET(request: NextRequest) {
 
   const defaultNext = type === "recovery" ? "/reset-password" : "/dashboard";
   const next = sanitizeRedirectPath(searchParams.get("next"), defaultNext);
+  const isRecoveryFlow = type === "recovery" || next === "/reset-password";
+  const buildFailureRedirect = (errParam: string) =>
+    isRecoveryFlow
+      ? NextResponse.redirect(
+          `${origin}/reset-password?error=${
+            errParam === "link_expired"
+              ? "link_expired"
+              : "invalid_recovery_link"
+          }`
+        )
+      : NextResponse.redirect(`${origin}/login?error=${errParam}`);
+
+  if (incomingError || incomingErrorCode) {
+    const errParam = isExpiredAuthError(incomingErrorCode, incomingErrorDesc)
+      ? "link_expired"
+      : "auth_verification_failed";
+    return buildFailureRedirect(errParam);
+  }
 
   const env = getSupabaseEnv();
   if (!env) {
@@ -86,7 +96,7 @@ export async function GET(request: NextRequest) {
     const errParam = isExpiredAuthError(error?.code, error?.message)
       ? "link_expired"
       : "auth_verification_failed";
-    return NextResponse.redirect(`${origin}/login?error=${errParam}`);
+    return buildFailureRedirect(errParam);
   }
 
   if (code) {
@@ -99,10 +109,8 @@ export async function GET(request: NextRequest) {
     const errParam = isExpiredAuthError(error?.code, error?.message)
       ? "link_expired"
       : "auth_verification_failed";
-    return NextResponse.redirect(`${origin}/login?error=${errParam}`);
+    return buildFailureRedirect(errParam);
   }
 
-  return NextResponse.redirect(
-    `${origin}/login?error=auth_verification_failed`
-  );
+  return buildFailureRedirect("auth_verification_failed");
 }

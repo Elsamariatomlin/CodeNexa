@@ -132,8 +132,8 @@ export function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
             <span>Authenticated Session</span>
           </div>
           <p className="mt-1.5 text-xs leading-relaxed text-[#5E645F] dark:text-[#A0A5A1]">
-            Protected by Supabase Auth &amp; PostgreSQL RLS. Static &amp; AI
-            review engines arrive in Phase 3+.
+            Protected by Supabase Auth &amp; PostgreSQL RLS. Static analysis and
+            AI-powered code reviews are active.
           </p>
         </div>
       </div>

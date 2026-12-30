@@ -10,6 +10,7 @@ import { Toast } from "@/components/ui/Toast";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { formatAuthError, isValidEmail } from "@/lib/auth/validation";
+import { getPasswordResetRedirectUrl } from "@/lib/security/origin";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -41,12 +42,12 @@ export default function ForgotPasswordPage() {
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(
         email.trim().toLowerCase(),
         {
-          redirectTo: `${window.location.origin}/auth/confirm?next=/reset-password`,
+          redirectTo: getPasswordResetRedirectUrl(window.location.origin),
         }
       );
 
       if (resetError) {
-        setStatusError(formatAuthError(resetError.message));
+        setStatusError(formatAuthError(resetError.message, resetError.code));
         return;
       }
 

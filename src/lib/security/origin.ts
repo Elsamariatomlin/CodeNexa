@@ -1,5 +1,16 @@
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+export const PRODUCTION_SITE_ORIGIN = "https://code-nexa-three.vercel.app";
+
+function isLocalHostname(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "[::1]"
+  );
+}
+
 function parseOrigin(raw: string | null | undefined): string | null {
   if (!raw || !raw.trim()) return null;
   try {
@@ -11,6 +22,67 @@ function parseOrigin(raw: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Returns the canonical public origin for browser-initiated auth redirects.
+ * - Uses NEXT_PUBLIC_SITE_URL when configured (referenced directly for Next.js client inlining),
+ *   but ignores accidental localhost/127.0.0.1 values when running on a non-local HTTPS origin
+ *   or when NODE_ENV === "production" with no browser origin.
+ * - Preserves localhost/127.0.0.1 origin during local development.
+ * - Uses the canonical production origin otherwise (preventing localhost leakage).
+ */
+export function getClientSiteOrigin(
+  windowOrigin?: string,
+  configuredSiteUrl: string | undefined = process.env.NEXT_PUBLIC_SITE_URL
+): string {
+  const browserOrigin = parseOrigin(windowOrigin);
+  let browserIsLocal = false;
+  let browserIsNonLocalHttps = false;
+  if (browserOrigin) {
+    try {
+      const parsedBrowser = new URL(browserOrigin);
+      browserIsLocal = isLocalHostname(parsedBrowser.hostname);
+      browserIsNonLocalHttps =
+        parsedBrowser.protocol === "https:" && !browserIsLocal;
+    } catch {
+      // Ignore parse failures and fall through safely
+    }
+  }
+
+  const configured = parseOrigin(configuredSiteUrl);
+  if (configured) {
+    try {
+      const parsedConfigured = new URL(configured);
+      const configuredIsLocal = isLocalHostname(parsedConfigured.hostname);
+      const blockLocalInProd =
+        configuredIsLocal &&
+        (browserIsNonLocalHttps ||
+          (!browserOrigin && process.env.NODE_ENV === "production"));
+      if (!blockLocalInProd) {
+        return configured;
+      }
+    } catch {
+      // Fall through to browser/production origin
+    }
+  }
+
+  if (browserIsLocal && browserOrigin) {
+    return browserOrigin;
+  }
+
+  return PRODUCTION_SITE_ORIGIN;
+}
+
+/**
+ * Returns the clean allow-listed password reset redirect URL without extra
+ * query parameters so Supabase's strict Redirect URL matching succeeds.
+ */
+export function getPasswordResetRedirectUrl(
+  windowOrigin?: string,
+  configuredSiteUrl: string | undefined = process.env.NEXT_PUBLIC_SITE_URL
+): string {
+  return `${getClientSiteOrigin(windowOrigin, configuredSiteUrl)}/reset-password`;
 }
 
 /**

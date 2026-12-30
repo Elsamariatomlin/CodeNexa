@@ -44,12 +44,16 @@ See `.env.example` for the complete placeholder template.
    - `supabase/tests/phase3_rls_verification.sql`
    - `supabase/tests/phase4_rls_verification.sql`
 3. Configure **Authentication → URL Configuration**:
-   - **Site URL:** `https://<your-production-domain>`
+   - **Site URL:** `https://code-nexa-three.vercel.app` (replace with your canonical production domain if using a custom domain)
    - **Redirect URLs:**
-     - `https://<your-production-domain>/auth/confirm`
-     - `https://<your-production-domain>/auth/callback`
-     - `https://<your-production-domain>/reset-password`
-4. Keep **Email Confirmation enabled** and configure custom SMTP for production reliability (Supabase's default SMTP has strict hourly limits).
+     - `https://code-nexa-three.vercel.app/reset-password`
+     - `https://code-nexa-three.vercel.app/auth/confirm`
+     - `https://code-nexa-three.vercel.app/auth/callback`
+     - `http://localhost:3000/reset-password`
+     - `http://localhost:3000/auth/confirm`
+     - `http://localhost:3000/auth/callback`
+4. Keep **Email Confirmation enabled** and configure **Custom SMTP** in Supabase (**Authentication → SMTP Settings**) for production reliability. Supabase's default built-in SMTP is limited to **2 emails per hour project-wide** (shared across signups, resends, and password resets) and only delivers to organization team members.
+5. *(Recommended for cross-device password reset)* Update the Supabase **Reset Password** email template link to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password` so recovery links work even when opened in a different browser or device without the original PKCE `code_verifier` cookie.
 
 ---
 
