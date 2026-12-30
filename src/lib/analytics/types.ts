@@ -67,5 +67,7 @@ export interface DashboardAnalyticsPayload {
   severityBreakdown: SeverityBreakdown;
   topCategories: CategoryStatItem[];
   recentSubmissions: PersistedSubmissionSummary[];
+  truncated?: boolean;
+  maxRecords?: number;
   generatedAt: string;
 }

@@ -1,17 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useId, useMemo, useState } from "react";
 import { Bell, Moon, Palette, Save, Sliders, Sun } from "lucide-react";
 import {
-  DEFAULT_ACCOUNT_SETTINGS,
-  DEFAULT_NOTIFICATION_PREFS,
-} from "@/data/mockData";
-import {
-  AccountSettings,
-  EditorFontSize,
-  NotificationPreferences,
-  SupportedLanguage,
-} from "@/types";
+  ANALYSIS_LANGUAGES,
+  AnalysisLanguage,
+  LANGUAGE_DESCRIPTORS,
+} from "@/lib/analysis/types";
+import { EditorFontSize, NotificationPreferences } from "@/types";
 import { useTheme } from "@/context/ThemeContext";
 import {
   Card,
@@ -27,38 +23,98 @@ import { Switch } from "@/components/ui/Switch";
 import { Button } from "@/components/ui/Button";
 import { Toast } from "@/components/ui/Toast";
 
+interface WorkspacePreferences {
+  workspaceName: string;
+  defaultLanguage: AnalysisLanguage;
+  strictnessLevel: "standard" | "strict" | "relaxed";
+  autoFormatSuggestions: boolean;
+}
+
+const INITIAL_WORKSPACE_PREFS: WorkspacePreferences = {
+  workspaceName: "CodeNexa Workspace",
+  defaultLanguage: "javascript",
+  strictnessLevel: "standard",
+  autoFormatSuggestions: true,
+};
+
+const INITIAL_NOTIFICATION_PREFS: NotificationPreferences = {
+  reviewCompleted: true,
+  criticalIssues: true,
+  weeklyDigest: false,
+  productUpdates: false,
+  emailChannel: true,
+  inAppChannel: true,
+};
+
 export default function SettingsPage() {
   const { theme, setTheme, editorFontSize, setEditorFontSize } = useTheme();
-  const [account, setAccount] = useState<AccountSettings>(
-    DEFAULT_ACCOUNT_SETTINGS
+  const [account, setAccount] = useState<WorkspacePreferences>(
+    INITIAL_WORKSPACE_PREFS
+  );
+  const [savedAccount, setSavedAccount] = useState<WorkspacePreferences>(
+    INITIAL_WORKSPACE_PREFS
   );
   const [notifications, setNotifications] = useState<NotificationPreferences>(
-    DEFAULT_NOTIFICATION_PREFS
+    INITIAL_NOTIFICATION_PREFS
   );
+  const [savedNotifications, setSavedNotifications] =
+    useState<NotificationPreferences>(INITIAL_NOTIFICATION_PREFS);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const statusId = useId();
+
+  const hasUnsavedChanges = useMemo(
+    () =>
+      JSON.stringify(account) !== JSON.stringify(savedAccount) ||
+      JSON.stringify(notifications) !== JSON.stringify(savedNotifications),
+    [account, savedAccount, notifications, savedNotifications]
+  );
 
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    setSavedAccount(account);
+    setSavedNotifications(notifications);
     setSavedToast(
-      "Workspace and appearance preferences updated for this session."
+      "Workspace and notification preferences updated for this session only (database sync is not enabled yet)."
     );
   };
 
   return (
     <form onSubmit={handleSaveSettings} className="space-y-6">
-      <div>
-        <h2 className="text-base font-semibold tracking-tight text-[#111512] sm:text-lg dark:text-[#F5F5F5]">
-          Workspace &amp; Application Settings
-        </h2>
-        <p className="mt-0.5 text-xs text-[#5E645F] sm:text-sm dark:text-[#A0A5A1]">
-          Configure account defaults, appearance preferences, and notification
-          channels.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold tracking-tight text-[#111512] sm:text-lg dark:text-[#F5F5F5]">
+            Workspace &amp; Application Settings
+          </h2>
+          <p className="mt-0.5 text-xs text-[#5E645F] sm:text-sm dark:text-[#A0A5A1]">
+            Configure appearance (persisted locally) and session-only workspace
+            preferences.
+          </p>
+        </div>
+
+        <span
+          id={statusId}
+          role="status"
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium ${
+            hasUnsavedChanges
+              ? "border-amber-300 bg-amber-50 text-amber-800 dark:border-[#EAB308]/35 dark:bg-[#EAB308]/10 dark:text-[#FACC15]"
+              : "border-[#9EC61F]/60 bg-[#EBF7B8]/70 text-[#263600] dark:border-[#C6F52A]/35 dark:bg-[#C6F52A]/10 dark:text-[#C6F52A]"
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              hasUnsavedChanges
+                ? "bg-amber-500 dark:bg-[#FACC15]"
+                : "bg-[#4D6B00] dark:bg-[#C6F52A]"
+            }`}
+            aria-hidden="true"
+          />
+          {hasUnsavedChanges ? "Unsaved session changes" : "Saved for session"}
+        </span>
       </div>
 
       {savedToast && (
         <Toast
-          type="success"
+          type="info"
           message={savedToast}
           onDismiss={() => setSavedToast(null)}
         />
@@ -69,15 +125,18 @@ export default function SettingsPage() {
         <CardHeader className="flex-row items-center gap-2.5">
           <Sliders className="h-4.5 w-4.5 text-[#4D6B00] dark:text-[#C6F52A]" />
           <div>
-            <CardTitle>Account Settings</CardTitle>
+            <CardTitle>Workspace Defaults</CardTitle>
             <CardDescription>
-              Default review configuration for your CodeNexa workspace
+              Session-only defaults for your CodeNexa workspace (resets on page
+              reload)
             </CardDescription>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Input
+              id="settings-workspace-name"
+              name="workspaceName"
               label="Workspace name"
               value={account.workspaceName}
               onChange={(e) =>
@@ -88,30 +147,34 @@ export default function SettingsPage() {
               }
             />
             <Select
+              id="settings-default-language"
+              name="defaultLanguage"
               label="Default programming language"
               value={account.defaultLanguage}
               onChange={(e) =>
                 setAccount((prev) => ({
                   ...prev,
-                  defaultLanguage: e.target.value as SupportedLanguage,
+                  defaultLanguage: e.target.value as AnalysisLanguage,
                 }))
               }
-              options={[
-                { value: "javascript", label: "JavaScript" },
-                { value: "python", label: "Python" },
-              ]}
+              options={ANALYSIS_LANGUAGES.map((lang) => ({
+                value: lang,
+                label: `${LANGUAGE_DESCRIPTORS[lang].label} (${LANGUAGE_DESCRIPTORS[lang].defaultExtension})`,
+              }))}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Select
+              id="settings-strictness-level"
+              name="strictnessLevel"
               label="Analysis strictness preset"
               value={account.strictnessLevel}
               onChange={(e) =>
                 setAccount((prev) => ({
                   ...prev,
                   strictnessLevel: e.target
-                    .value as AccountSettings["strictnessLevel"],
+                    .value as WorkspacePreferences["strictnessLevel"],
                 }))
               }
               options={[
@@ -155,7 +218,7 @@ export default function SettingsPage() {
             <CardTitle>Theme &amp; Editor Preferences</CardTitle>
             <CardDescription>
               Charcoal &amp; Lime Dark is CodeNexa&apos;s primary theme. Theme
-              and editor font size apply immediately.
+              and editor font size apply and persist immediately in this browser.
             </CardDescription>
           </div>
         </CardHeader>
@@ -167,6 +230,7 @@ export default function SettingsPage() {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <button
                 type="button"
+                aria-pressed={theme === "dark"}
                 onClick={() => setTheme("dark")}
                 className={`flex items-center gap-3 rounded-lg border p-4 text-left transition-colors cursor-pointer ${
                   theme === "dark"
@@ -189,6 +253,7 @@ export default function SettingsPage() {
 
               <button
                 type="button"
+                aria-pressed={theme === "light"}
                 onClick={() => setTheme("light")}
                 className={`flex items-center gap-3 rounded-lg border p-4 text-left transition-colors cursor-pointer ${
                   theme === "light"
@@ -213,6 +278,8 @@ export default function SettingsPage() {
 
           <div className="max-w-xs">
             <Select
+              id="settings-editor-font-size"
+              name="editorFontSize"
               label="Code editor font size"
               value={String(editorFontSize)}
               onChange={(e) =>
@@ -235,7 +302,8 @@ export default function SettingsPage() {
           <div>
             <CardTitle>Notification Preferences</CardTitle>
             <CardDescription>
-              Choose which review events trigger alerts
+              Session-only preview of alert toggles (email delivery is not yet
+              active)
             </CardDescription>
           </div>
         </CardHeader>
@@ -289,11 +357,18 @@ export default function SettingsPage() {
         </CardContent>
         <CardFooter>
           <span className="text-xs text-[#5E645F] dark:text-[#A0A5A1]">
-            Preferences are saved locally for your workspace.
+            {hasUnsavedChanges
+              ? "You have unsaved changes (session-only; not persisted to database)."
+              : "All workspace & notification toggles saved for this session."}
           </span>
-          <Button type="submit" variant="primary" size="md">
+          <Button
+            type="submit"
+            variant="primary"
+            size="md"
+            disabled={!hasUnsavedChanges}
+          >
             <Save className="h-4 w-4" />
-            Save Preferences
+            Save Session Preferences
           </Button>
         </CardFooter>
       </Card>

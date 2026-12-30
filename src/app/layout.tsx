@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     template: "%s | CodeNexa",
   },
   description:
-    "Write better. Build smarter. CodeNexa is an AI-Powered Code Review Assistant for JavaScript and Python engineering teams.",
+    "Write better. Build smarter. CodeNexa is an AI-powered code review assistant supporting JavaScript, TypeScript, Python, Java, C, C++, HTML, and CSS.",
 };
 
 export default function RootLayout({

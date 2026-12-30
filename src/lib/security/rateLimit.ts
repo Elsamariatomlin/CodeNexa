@@ -113,6 +113,40 @@ export const submissionRateLimiter = new RateLimiter(
   SUBMISSION_RATE_WINDOW_MS
 );
 
+// Phase 6: Read, analytics, and delete endpoint rate limiters (modular in-memory store)
+export const API_READ_RATE_LIMIT = 120;
+export const API_ANALYTICS_RATE_LIMIT = 30;
+export const API_DELETE_RATE_LIMIT = 30;
+export const API_STANDARD_WINDOW_MS = 60_000;
+
+export const apiReadRateLimiter = new RateLimiter(
+  new InMemorySlidingWindowStore(),
+  API_READ_RATE_LIMIT,
+  API_STANDARD_WINDOW_MS
+);
+
+export const apiAnalyticsRateLimiter = new RateLimiter(
+  new InMemorySlidingWindowStore(),
+  API_ANALYTICS_RATE_LIMIT,
+  API_STANDARD_WINDOW_MS
+);
+
+export const apiDeleteRateLimiter = new RateLimiter(
+  new InMemorySlidingWindowStore(),
+  API_DELETE_RATE_LIMIT,
+  API_STANDARD_WINDOW_MS
+);
+
+export function buildRateLimitHeaders(
+  decision: RateLimitDecision
+): Record<string, string> {
+  return {
+    "X-RateLimit-Limit": String(decision.limit),
+    "X-RateLimit-Remaining": String(decision.remaining),
+    "X-RateLimit-Reset": String(Math.ceil(decision.resetAtMs / 1000)),
+  };
+}
+
 // Phase 4: AI Code Review rate limits (6/min burst, 30/day default quota)
 export const AI_BURST_RATE_LIMIT = 6;
 export const AI_BURST_RATE_WINDOW_MS = 60_000;

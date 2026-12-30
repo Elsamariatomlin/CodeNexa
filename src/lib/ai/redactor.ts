@@ -58,6 +58,44 @@ const SECRET_RULES: readonly PatternRule[] = [
     },
   },
   {
+    kind: "http_basic_auth_url",
+    regex: /\b(https?:\/\/[^:\s/@'"]+:)([^@\s/'"]+)(@)/gi,
+    replace: (_match, prefix, password, suffix) => {
+      if (isAlreadyRedactedOrPlaceholder(password)) {
+        return { replacement: `${prefix}${password}${suffix}`, didRedact: false };
+      }
+      return {
+        replacement: `${prefix}${REDACTED_MARKER}${suffix}`,
+        didRedact: true,
+      };
+    },
+  },
+  {
+    kind: "anthropic_api_key",
+    regex: /\bsk-ant-[0-9A-Za-z_-]{16,}\b/g,
+    replace: () => ({ replacement: REDACTED_MARKER, didRedact: true }),
+  },
+  {
+    kind: "slack_token",
+    regex: /\bxox[baprs]-[0-9A-Za-z-]{16,}\b/g,
+    replace: () => ({ replacement: REDACTED_MARKER, didRedact: true }),
+  },
+  {
+    kind: "sendgrid_api_key",
+    regex: /\bSG\.[0-9A-Za-z_-]{16,}\.[0-9A-Za-z_-]{20,}\b/g,
+    replace: () => ({ replacement: REDACTED_MARKER, didRedact: true }),
+  },
+  {
+    kind: "npm_token",
+    regex: /\bnpm_[0-9A-Za-z]{20,}\b/g,
+    replace: () => ({ replacement: REDACTED_MARKER, didRedact: true }),
+  },
+  {
+    kind: "google_oauth_token",
+    regex: /\bya29\.[0-9A-Za-z._-]{20,}\b/g,
+    replace: () => ({ replacement: REDACTED_MARKER, didRedact: true }),
+  },
+  {
     kind: "google_api_key",
     regex: /\bAIza[0-9A-Za-z_-]{20,}\b/g,
     replace: () => ({ replacement: REDACTED_MARKER, didRedact: true }),

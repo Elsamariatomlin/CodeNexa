@@ -10,7 +10,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node tests/phase2-auth-db.test.mjs && node tests/phase3-analysis-security.test.mjs && node tests/phase4-ai-review.test.mjs && node tests/phase5-dashboard-analytics.test.mjs && node tests/editor-draft-controls.test.mjs && node tests/html-preview.test.mjs"
+    "test": "node tests/phase2-auth-db.test.mjs && node tests/phase3-analysis-security.test.mjs && node tests/phase4-ai-review.test.mjs && node tests/phase5-dashboard-analytics.test.mjs && node tests/editor-draft-controls.test.mjs && node tests/html-preview.test.mjs && node tests/phase6-security-hardening.test.mjs && node tests/phase6-reliability-health.test.mjs && node tests/phase6-polish-ci.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
@@ -31,5 +31,8 @@
     "eslint-config-next": "^15.3.3",
     "tailwindcss": "^4.1.8",
     "typescript": "^5.8.3"
+  },
+  "overrides": {
+    "dompurify": "^3.5.2"
   }
 }

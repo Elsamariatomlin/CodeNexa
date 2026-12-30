@@ -82,6 +82,8 @@ export function ReviewFilters({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
         <div className="sm:col-span-2 lg:col-span-4">
           <Input
+            id="history-search-filename"
+            name="search"
             aria-label="Search reviews by filename"
             placeholder="Search by file name..."
             value={searchQuery}
@@ -92,6 +94,8 @@ export function ReviewFilters({
 
         <div className="lg:col-span-2">
           <Select
+            id="history-filter-language"
+            name="language"
             aria-label="Filter by programming language"
             value={languageFilter}
             onChange={(e) =>
@@ -103,6 +107,8 @@ export function ReviewFilters({
 
         <div className="lg:col-span-2">
           <Select
+            id="history-filter-status"
+            name="status"
             aria-label="Filter by review status"
             value={statusFilter}
             onChange={(e) =>
@@ -114,6 +120,8 @@ export function ReviewFilters({
 
         <div className="lg:col-span-2">
           <Select
+            id="history-filter-ai"
+            name="aiFilter"
             aria-label="Filter by AI review availability"
             value={aiFilter}
             onChange={(e) =>
@@ -129,6 +137,8 @@ export function ReviewFilters({
 
         <div className="lg:col-span-2">
           <Select
+            id="history-sort-by"
+            name="sortBy"
             aria-label="Sort reviews"
             value={sortBy}
             onChange={(e) => onSortChange(e.target.value as ReviewSortOption)}
@@ -150,6 +160,8 @@ export function ReviewFilters({
             Date Range
           </span>
           <input
+            id="history-date-from"
+            name="dateFrom"
             type="date"
             aria-label="Filter from date"
             value={dateFrom}
@@ -159,6 +171,8 @@ export function ReviewFilters({
           />
           <span className="text-[#6E7470]">to</span>
           <input
+            id="history-date-to"
+            name="dateTo"
             type="date"
             aria-label="Filter to date"
             value={dateTo}

@@ -828,6 +828,8 @@ export default function NewCodeReviewPage() {
 
           <div className="w-48">
             <Select
+              id="review-language-select"
+              name="language"
               aria-label="Select programming language"
               value={language}
               onChange={(e) =>

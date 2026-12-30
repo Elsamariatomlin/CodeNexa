@@ -3,6 +3,12 @@ import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { isValidUuid } from "@/lib/analysis/validation";
 import {
+  apiDeleteRateLimiter,
+  apiReadRateLimiter,
+  buildRateLimitHeaders,
+} from "@/lib/security/rateLimit";
+import { verifySameOrigin } from "@/lib/security/origin";
+import {
   PersistedAIFinding,
   PersistedAIReviewDetail,
   PersistedSubmissionDetail,
@@ -69,6 +75,24 @@ export async function GET(
     return NextResponse.json(
       { error: "UNAUTHORIZED", message: "Authentication is required." },
       { status: 401 }
+    );
+  }
+
+  const rateLimit = await apiReadRateLimiter.check(`submission-detail:${user.id}`);
+  const rateHeaders = buildRateLimitHeaders(rateLimit);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: "RATE_LIMITED",
+        message: `Too many requests. Please wait ${rateLimit.retryAfterSeconds}s and try again.`,
+      },
+      {
+        status: 429,
+        headers: {
+          ...rateHeaders,
+          "Retry-After": String(rateLimit.retryAfterSeconds),
+        },
+      }
     );
   }
 
@@ -170,6 +194,7 @@ export async function GET(
     { submission },
     {
       headers: {
+        ...rateHeaders,
         // Private per-user response so newly completed or refreshed AI reviews show immediately
         "Cache-Control": "private, no-cache",
       },
@@ -178,9 +203,17 @@ export async function GET(
 }
 
 export async function DELETE(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const originCheck = verifySameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: "FORBIDDEN_ORIGIN", message: originCheck.reason },
+      { status: 403 }
+    );
+  }
+
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
       {
@@ -212,6 +245,24 @@ export async function DELETE(
     );
   }
 
+  const rateLimit = await apiDeleteRateLimiter.check(`delete:${user.id}`);
+  const rateHeaders = buildRateLimitHeaders(rateLimit);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: "RATE_LIMITED",
+        message: `Too many delete requests. Please wait ${rateLimit.retryAfterSeconds}s and try again.`,
+      },
+      {
+        status: 429,
+        headers: {
+          ...rateHeaders,
+          "Retry-After": String(rateLimit.retryAfterSeconds),
+        },
+      }
+    );
+  }
+
   const { data, error } = await supabase
     .from("code_submissions")
     .delete()
@@ -234,5 +285,8 @@ export async function DELETE(
     );
   }
 
-  return NextResponse.json({ deleted: true, id: data.id });
+  return NextResponse.json(
+    { deleted: true, id: data.id },
+    { headers: rateHeaders }
+  );
 }

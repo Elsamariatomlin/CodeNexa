@@ -3,9 +3,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { Database } from "@/types/database";
 import { getSupabaseEnv } from "@/lib/supabase/config";
 import { sanitizeRedirectPath } from "@/lib/auth/validation";
+import { getCanonicalSiteOrigin } from "@/lib/security/origin";
 
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = new URL(request.url);
+  const { searchParams } = new URL(request.url);
+  const origin = getCanonicalSiteOrigin(request.url);
   const incomingError = searchParams.get("error");
   const incomingErrorCode = searchParams.get("error_code");
 

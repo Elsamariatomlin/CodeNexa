@@ -10,14 +10,35 @@ export function sanitizeRedirectPath(
 ): string {
   if (!nextPath) return fallback;
   const trimmed = nextPath.trim();
-  // Prevent open redirects (reject protocol-relative //, http://, backslash, etc.)
+  // Prevent open redirects and header injection (reject control chars,
+  // protocol-relative //, backslashes, and percent-encoded slashes/backslashes).
   if (
+    !trimmed ||
+    /[\x00-\x1f\x7f]/.test(trimmed) ||
     !trimmed.startsWith("/") ||
     trimmed.startsWith("//") ||
-    trimmed.startsWith("/\\")
+    trimmed.startsWith("/\\") ||
+    /^\/%(?:2f|5c)/i.test(trimmed) ||
+    trimmed.includes("\\")
   ) {
     return fallback;
   }
+
+  try {
+    const decoded = decodeURIComponent(trimmed);
+    if (
+      /[\x00-\x1f\x7f]/.test(decoded) ||
+      !decoded.startsWith("/") ||
+      decoded.startsWith("//") ||
+      decoded.startsWith("/\\") ||
+      decoded.includes("\\")
+    ) {
+      return fallback;
+    }
+  } catch {
+    return fallback;
+  }
+
   return trimmed;
 }
 

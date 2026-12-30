@@ -99,16 +99,16 @@ export const ReviewTable = React.memo(function ReviewTable({
     <div className="overflow-hidden rounded-lg border border-[#DCDFD9] bg-white dark:border-[#292D2A] dark:bg-[#0D100E]">
       {/* Desktop Table */}
       <div className="hidden overflow-x-auto md:block">
-        <table className="w-full border-collapse text-left text-sm">
+        <table className="w-full border-collapse text-left text-xs">
           <thead>
-            <tr className="border-b border-[#E6E9E6] bg-[#F6F7F6] font-mono text-[11px] font-medium uppercase tracking-[0.1em] text-[#5E645F] dark:border-[#292D2A] dark:bg-[#0F1310] dark:text-[#6E7470]">
-              <th className="px-5 py-3.5">File &amp; Engine</th>
-              <th className="px-4 py-3.5">Language</th>
-              <th className="px-4 py-3.5">Status</th>
-              <th className="px-4 py-3.5">Date</th>
-              <th className="px-4 py-3.5">Issues</th>
-              <th className="px-4 py-3.5">Static Score</th>
-              <th className="px-5 py-3.5 text-right">Actions</th>
+            <tr className="border-b border-[#E6E9E6] bg-[#F6F7F6] font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#5E645F] dark:border-[#292D2A] dark:bg-[#0F1310] dark:text-[#6E7470]">
+              <th className="py-3 pl-4 pr-2.5">File &amp; Engine</th>
+              <th className="px-2.5 py-3">Language</th>
+              <th className="px-2.5 py-3">Status</th>
+              <th className="px-2.5 py-3">Date</th>
+              <th className="px-2.5 py-3">Issues</th>
+              <th className="px-2.5 py-3 whitespace-nowrap">Static Score</th>
+              <th className="py-3 pl-2.5 pr-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E6E9E6] dark:divide-[#292D2A]">
@@ -133,16 +133,22 @@ export const ReviewTable = React.memo(function ReviewTable({
                   key={submission.id}
                   className="transition-colors hover:bg-[#F6F7F6] dark:hover:bg-[#111512]"
                 >
-                  <td className="px-5 py-4">
-                    <div className="flex items-start gap-3">
-                      <span className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#E2E5E2] bg-[#F6F7F6] text-[#525853] dark:border-[#292D2A] dark:bg-[#121614] dark:text-[#A0A5A1]">
-                        <FileCode2 className="h-4 w-4" />
+                  <td className="py-3 pl-4 pr-2.5">
+                    <div className="flex items-start gap-2.5">
+                      <span className="mt-0.5 hidden h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#E2E5E2] bg-[#F6F7F6] text-[#525853] xl:inline-flex dark:border-[#292D2A] dark:bg-[#121614] dark:text-[#A0A5A1]">
+                        <FileCode2 className="h-3.5 w-3.5" />
                       </span>
-                      <div className="min-w-0 max-w-xs">
-                        <p className="truncate font-mono text-sm font-medium text-[#111512] dark:text-[#F5F5F5]">
+                      <div className="min-w-0 max-w-[175px] xl:max-w-[230px]">
+                        <p
+                          title={submission.fileName}
+                          className="truncate font-mono text-xs font-medium text-[#111512] dark:text-[#F5F5F5]"
+                        >
                           {submission.fileName}
                         </p>
-                        <p className="truncate text-xs text-[#5E645F] dark:text-[#A0A5A1]">
+                        <p
+                          title={`${submission.analyzerEngine} · ${submission.lineCount} ${submission.lineCount === 1 ? "line" : "lines"} · ${submission.submissionMethod === "upload" ? "Uploaded" : "Pasted"}`}
+                          className="truncate text-[11px] text-[#5E645F] dark:text-[#A0A5A1]"
+                        >
                           {submission.analyzerEngine} · {submission.lineCount}{" "}
                           {submission.lineCount === 1 ? "line" : "lines"} ·{" "}
                           {submission.submissionMethod === "upload"
@@ -153,14 +159,14 @@ export const ReviewTable = React.memo(function ReviewTable({
                     </div>
                   </td>
 
-                  <td className="px-4 py-4">
+                  <td className="px-2.5 py-3 whitespace-nowrap">
                     <Badge variant={submission.detectedLanguage}>
                       {langLabel}
                     </Badge>
                   </td>
 
-                  <td className="px-4 py-4">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  <td className="px-2.5 py-3">
+                    <div className="flex flex-wrap items-center gap-1">
                       {getSubmissionStatusBadge(submission.analysisStatus)}
                       {submission.aiReview?.status === "completed" && (
                         <Badge
@@ -180,28 +186,28 @@ export const ReviewTable = React.memo(function ReviewTable({
                     </div>
                   </td>
 
-                  <td className="px-4 py-4 whitespace-nowrap text-xs text-[#5E645F] dark:text-[#A0A5A1]">
-                    <div className="font-mono font-medium text-[#111512] dark:text-[#F5F5F5]">
+                  <td className="px-2.5 py-3 whitespace-nowrap text-xs text-[#5E645F] dark:text-[#A0A5A1]">
+                    <div className="font-mono text-[11px] font-medium text-[#111512] dark:text-[#F5F5F5]">
                       {dateLabel}
                     </div>
                     {timeLabel && (
-                      <div className="text-[11px] text-[#6E7470]">
+                      <div className="text-[10px] text-[#6E7470]">
                         {timeLabel}
                       </div>
                     )}
                   </td>
 
-                  <td className="px-4 py-4 whitespace-nowrap">
+                  <td className="px-2.5 py-3 whitespace-nowrap">
                     <span className="font-mono text-xs font-semibold text-[#111512] dark:text-[#F5F5F5]">
                       {totalIssues}
                     </span>
                     {submission.errorCount > 0 ? (
-                      <span className="ml-1.5 text-[11px] font-medium text-[#E5484D] dark:text-[#FF7A7A]">
+                      <span className="ml-1 text-[10px] font-medium text-[#E5484D] dark:text-[#FF7A7A]">
                         ({submission.errorCount}{" "}
                         {submission.errorCount === 1 ? "error" : "errors"})
                       </span>
                     ) : submission.warningCount > 0 ? (
-                      <span className="ml-1.5 text-[11px] font-medium text-amber-700 dark:text-[#FACC15]">
+                      <span className="ml-1 text-[10px] font-medium text-amber-700 dark:text-[#FACC15]">
                         ({submission.warningCount}{" "}
                         {submission.warningCount === 1
                           ? "warning"
@@ -211,10 +217,10 @@ export const ReviewTable = React.memo(function ReviewTable({
                     ) : null}
                   </td>
 
-                  <td className="px-4 py-4">
+                  <td className="px-2.5 py-3 whitespace-nowrap">
                     {score !== null && scoreStyle ? (
-                      <div className="flex items-center gap-2.5">
-                        <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[#E6E9E6] dark:bg-[#1A1F1C]">
+                      <div className="flex items-center gap-1.5">
+                        <div className="h-1.5 w-10 overflow-hidden rounded-full bg-[#E6E9E6] xl:w-14 dark:bg-[#1A1F1C]">
                           <div
                             className={`h-full rounded-full ${scoreStyle.bar}`}
                             style={{
@@ -223,7 +229,7 @@ export const ReviewTable = React.memo(function ReviewTable({
                           />
                         </div>
                         <span
-                          className={`font-mono text-xs font-semibold ${scoreStyle.text}`}
+                          className={`font-mono text-[11px] font-semibold ${scoreStyle.text}`}
                         >
                           {score}/100
                         </span>
@@ -235,18 +241,18 @@ export const ReviewTable = React.memo(function ReviewTable({
                     )}
                   </td>
 
-                  <td className="px-5 py-4 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1.5">
+                  <td className="py-3 pl-2.5 pr-4 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
                         onClick={() => onView(submission)}
                         disabled={isViewing}
-                        className="inline-flex items-center gap-1 rounded-md border border-[#D4D8D5] bg-white px-2.5 py-1.5 text-xs font-medium text-[#181C19] transition-colors hover:bg-[#ECEEEC] disabled:opacity-70 dark:border-[#292D2A] dark:bg-[#080A09] dark:text-[#F5F5F5] dark:hover:bg-[#141816] cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-md border border-[#D4D8D5] bg-white px-2 py-1 text-xs font-medium text-[#181C19] transition-colors hover:bg-[#ECEEEC] disabled:opacity-70 dark:border-[#292D2A] dark:bg-[#080A09] dark:text-[#F5F5F5] dark:hover:bg-[#141816] cursor-pointer"
                       >
                         {isViewing ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4D6B00] dark:text-[#C6F52A]" />
+                          <Loader2 className="h-3 w-3 animate-spin text-[#4D6B00] dark:text-[#C6F52A]" />
                         ) : (
-                          <Eye className="h-3.5 w-3.5" />
+                          <Eye className="h-3 w-3" />
                         )}
                         {isViewing ? "Loading" : "View"}
                       </button>
@@ -254,7 +260,7 @@ export const ReviewTable = React.memo(function ReviewTable({
                         type="button"
                         onClick={() => onRequestDelete(submission)}
                         aria-label={`Delete review ${submission.fileName}`}
-                        className="inline-flex items-center justify-center rounded-md border border-[#D4D8D5] bg-white p-1.5 text-[#5E645F] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-[#E5484D] dark:border-[#292D2A] dark:bg-[#080A09] dark:text-[#A0A5A1] dark:hover:border-[#FF5C5C]/40 dark:hover:bg-[#FF5C5C]/10 dark:hover:text-[#FF7A7A] cursor-pointer"
+                        className="inline-flex items-center justify-center rounded-md border border-[#D4D8D5] bg-white p-1 text-[#5E645F] transition-colors hover:border-rose-300 hover:bg-rose-50 hover:text-[#E5484D] dark:border-[#292D2A] dark:bg-[#080A09] dark:text-[#A0A5A1] dark:hover:border-[#FF5C5C]/40 dark:hover:bg-[#FF5C5C]/10 dark:hover:text-[#FF7A7A] cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

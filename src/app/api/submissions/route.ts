@@ -3,6 +3,10 @@ import { createClient } from "@/lib/supabase/server";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { isAnalysisLanguage } from "@/lib/analysis/validation";
 import {
+  apiReadRateLimiter,
+  buildRateLimitHeaders,
+} from "@/lib/security/rateLimit";
+import {
   AnalysisStatus,
   PersistedAIReviewSummary,
   PersistedSubmissionSummary,
@@ -177,6 +181,24 @@ export async function GET(request: NextRequest) {
     );
   }
 
+  const rateLimit = await apiReadRateLimiter.check(`submissions:${user.id}`);
+  const rateHeaders = buildRateLimitHeaders(rateLimit);
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      {
+        error: "RATE_LIMITED",
+        message: `Too many requests. Please wait ${rateLimit.retryAfterSeconds}s and try again.`,
+      },
+      {
+        status: 429,
+        headers: {
+          ...rateHeaders,
+          "Retry-After": String(rateLimit.retryAfterSeconds),
+        },
+      }
+    );
+  }
+
   const { data, error, count } = queryResult;
 
   if (error) {
@@ -262,14 +284,17 @@ export async function GET(request: NextRequest) {
   const total = typeof count === "number" ? count : submissions.length;
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
-  return NextResponse.json({
-    submissions,
-    migrationPending: false,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages,
+  return NextResponse.json(
+    {
+      submissions,
+      migrationPending: false,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+      },
     },
-  });
+    { headers: rateHeaders }
+  );
 }

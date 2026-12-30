@@ -7,6 +7,7 @@ import {
 } from "@/lib/analysis/validation";
 import { analyzeCodeSubmission } from "@/lib/analysis/engine";
 import { submissionRateLimiter } from "@/lib/security/rateLimit";
+import { verifySameOrigin } from "@/lib/security/origin";
 import { StaticAnalysisFinding } from "@/lib/analysis/types";
 import { Json } from "@/types/database";
 
@@ -36,6 +37,14 @@ function isMissingTableError(error: { code?: string; message?: string } | null):
 }
 
 export async function POST(request: NextRequest) {
+  const originCheck = verifySameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: "FORBIDDEN_ORIGIN", message: originCheck.reason },
+      { status: 403 }
+    );
+  }
+
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
       {
@@ -215,10 +224,13 @@ export async function POST(request: NextRequest) {
   });
 
   // 7. Persist submission & normalized findings under authenticated user RLS
+  //    Checks every write explicitly and removes orphan review rows if submission insert fails.
   const analyzedAt = new Date().toISOString();
   let submissionId: string | null = null;
   let reviewId: string | null = null;
   let persisted = false;
+  let findingsSynced = false;
+  const persistenceWarnings: string[] = [];
   let persistenceNotice: string | undefined;
 
   const reviewStatus =
@@ -237,24 +249,46 @@ export async function POST(request: NextRequest) {
     .select("id")
     .single();
 
-  if (!reviewInsertErr && reviewRow?.id) {
+  if (reviewInsertErr) {
+    console.error("[analyze] Failed to insert review row", {
+      code: reviewInsertErr.code ?? "UNKNOWN",
+    });
+    persistenceWarnings.push(
+      "Review summary record could not be created; attempting to save submission directly."
+    );
+  } else if (reviewRow?.id) {
     reviewId = reviewRow.id;
 
     if (analysis.findings.length > 0) {
-      await supabase.from("review_findings").insert(
-        analysis.findings.slice(0, 100).map((f) => ({
-          review_id: reviewRow.id,
-          severity: mapFindingSeverityForDb(f),
-          issue: f.message,
-          explanation: f.explanation,
-          suggested_fix: f.suggestedFix ?? null,
-          file_name: f.fileName,
-          line_number: f.line,
-          column_number: f.column,
-          rule_id: f.ruleId,
-          source: "static" as const,
-        }))
-      );
+      const { error: findingsInsertErr } = await supabase
+        .from("review_findings")
+        .insert(
+          analysis.findings.slice(0, 100).map((f) => ({
+            review_id: reviewRow.id,
+            severity: mapFindingSeverityForDb(f),
+            issue: f.message,
+            explanation: f.explanation,
+            suggested_fix: f.suggestedFix ?? null,
+            file_name: f.fileName,
+            line_number: f.line,
+            column_number: f.column,
+            rule_id: f.ruleId,
+            source: "static" as const,
+          }))
+        );
+
+      if (findingsInsertErr) {
+        console.error("[analyze] Failed to insert static review_findings", {
+          code: findingsInsertErr.code ?? "UNKNOWN",
+        });
+        persistenceWarnings.push(
+          "Relational findings sync failed; full diagnostic findings remain stored on the submission."
+        );
+      } else {
+        findingsSynced = true;
+      }
+    } else {
+      findingsSynced = true;
     }
   }
 
@@ -291,12 +325,38 @@ export async function POST(request: NextRequest) {
   if (!submissionInsertErr && submissionRow?.id) {
     submissionId = submissionRow.id;
     persisted = true;
-  } else if (isMissingTableError(submissionInsertErr)) {
-    persistenceNotice =
-      "Static analysis completed live, but public.code_submissions was not found. Apply Phase 3 Migration 003 in Supabase to enable submission persistence.";
-  } else if (submissionInsertErr) {
-    persistenceNotice =
-      "Static analysis completed live, but saving the submission record failed. Please check database permissions.";
+    if (persistenceWarnings.length > 0) {
+      persistenceNotice = persistenceWarnings.join(" ");
+    }
+  } else {
+    // Compensating cleanup: remove orphan reviews row (cascades its review_findings)
+    if (reviewId) {
+      const { error: cleanupErr } = await supabase
+        .from("reviews")
+        .delete()
+        .eq("id", reviewId)
+        .eq("user_id", user.id);
+
+      if (cleanupErr) {
+        console.error("[analyze] Failed to clean up orphan review row", {
+          code: cleanupErr.code ?? "UNKNOWN",
+        });
+      } else {
+        reviewId = null;
+      }
+      findingsSynced = false;
+    }
+
+    if (isMissingTableError(submissionInsertErr)) {
+      persistenceNotice =
+        "Static analysis completed live, but public.code_submissions was not found. Apply Phase 3 Migration 003 in Supabase to enable submission persistence.";
+    } else if (submissionInsertErr) {
+      console.error("[analyze] Failed to insert code_submissions row", {
+        code: submissionInsertErr.code ?? "UNKNOWN",
+      });
+      persistenceNotice =
+        "Static analysis completed live, but saving the submission record failed. Please check database permissions.";
+    }
   }
 
   return NextResponse.json(
@@ -304,6 +364,7 @@ export async function POST(request: NextRequest) {
       submissionId,
       reviewId,
       persisted,
+      findingsSynced,
       persistenceNotice,
       analyzedAt,
       analysis,

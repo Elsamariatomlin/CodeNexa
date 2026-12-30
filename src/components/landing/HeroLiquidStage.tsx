@@ -374,6 +374,7 @@ export function HeroLiquidStage({
     let rafId: number | null = null;
     let isDisposed = false;
     let isVisible = true;
+    let isPageVisible = !document.hidden;
     const startEpoch = performance.now();
 
     let stageWidth = 1;
@@ -477,7 +478,8 @@ export function HeroLiquidStage({
       const rect = container.getBoundingClientRect();
       stageWidth = Math.max(1, Math.round(rect.width));
       stageHeight = Math.max(1, Math.round(rect.height));
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const maxDpr = window.innerWidth < 768 ? 1.5 : 2;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
       canvas.width = Math.round(stageWidth * dpr);
       canvas.height = Math.round(stageHeight * dpr);
@@ -580,7 +582,7 @@ export function HeroLiquidStage({
     };
 
     const ensureAnimating = () => {
-      if (rafId === null && !isDisposed && isVisible) {
+      if (rafId === null && !isDisposed && isVisible && isPageVisible) {
         lastTickMs = performance.now();
         rafId = window.requestAnimationFrame(tick);
       }
@@ -705,6 +707,17 @@ export function HeroLiquidStage({
     );
     intersectionObserver.observe(container);
 
+    const onVisibilityChange = () => {
+      isPageVisible = !document.hidden;
+      if (!isPageVisible && rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      } else if (isPageVisible && isVisible) {
+        ensureAnimating();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     container.addEventListener("pointermove", onPointerMove, { passive: true });
     container.addEventListener("pointerdown", onPointerDown, { passive: true });
     container.addEventListener("pointerleave", onPointerLeave, {
@@ -723,6 +736,7 @@ export function HeroLiquidStage({
       }
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       container.removeEventListener("pointermove", onPointerMove);
       container.removeEventListener("pointerdown", onPointerDown);
       container.removeEventListener("pointerleave", onPointerLeave);

@@ -80,6 +80,7 @@ export function CodeEditorPanel({
   const [renameError, setRenameError] = useState<string | null>(null);
   const editorRef = useRef<MonacoEditorInstance | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const renameButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const descriptor = LANGUAGE_DESCRIPTORS[language];
   const lineCount = code ? code.split("\n").length : 0;
@@ -156,6 +157,7 @@ export function CodeEditorPanel({
           </span>
 
           <button
+            ref={renameButtonRef}
             type="button"
             onClick={openRenameDialog}
             aria-label={`Rename ${fileName}`}
@@ -266,6 +268,8 @@ export function CodeEditorPanel({
         {usePlainEditor ? (
           <textarea
             ref={textareaRef}
+            id="plain-code-editor"
+            name="sourceCode"
             aria-label="Code input editor"
             value={code}
             onChange={(e) => onChange(e.target.value)}
@@ -320,6 +324,7 @@ export function CodeEditorPanel({
           setRenameOpen(false);
           setRenameError(null);
         }}
+        returnFocusRef={renameButtonRef}
         title="Rename source file"
         description={`Valid extensions for ${descriptor.label}: ${descriptor.extensions.join(
           ", "
@@ -354,6 +359,8 @@ export function CodeEditorPanel({
           className="space-y-2"
         >
           <Input
+            id="rename-file-input"
+            name="fileName"
             label="New file name"
             autoFocus
             value={renameInput}

@@ -119,6 +119,8 @@ export function FileUploadZone({ onFileLoaded }: FileUploadZoneProps) {
       >
         <input
           ref={inputRef}
+          id="source-file-upload"
+          name="sourceFile"
           type="file"
           accept={ALLOWED_EXTENSIONS.join(",")}
           onChange={handleFileChange}

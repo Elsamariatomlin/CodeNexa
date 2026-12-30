@@ -67,6 +67,10 @@ export function ScoreTrendChart({ data, height = 200 }: TrendChartProps) {
   const aiPath = buildPath((p) => p.avgAiScore);
   const labelStep = data.length > 8 ? Math.ceil(data.length / 6) : 1;
 
+  const staticPoints = data.filter((p) => p.avgStaticScore !== null);
+  const aiPoints = data.filter((p) => p.avgAiScore !== null);
+  const summaryText = `Showing ${data.length} time points: ${staticPoints.length} with static scores and ${aiPoints.length} with AI scores.`;
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-[#5E645F] dark:text-[#A0A5A1]">
@@ -80,6 +84,8 @@ export function ScoreTrendChart({ data, height = 200 }: TrendChartProps) {
         </span>
       </div>
 
+      <p className="sr-only">{summaryText}</p>
+
       <div className="w-full overflow-x-auto">
         <svg
           viewBox={`0 0 ${width} ${height}`}
@@ -87,6 +93,8 @@ export function ScoreTrendChart({ data, height = 200 }: TrendChartProps) {
           aria-label="Static and AI review score trends over time"
           className="h-auto w-full min-w-[300px]"
         >
+          <title>Review Score Trends</title>
+          <desc>{summaryText}</desc>
           {/* Horizontal gridlines */}
           {[0, 25, 50, 75, 100].map((tick) => {
             const y = getY(tick);
@@ -214,6 +222,9 @@ export function ActivityBarChart({ data }: { data: ActivityTrendPoint[] }) {
     );
   }
 
+  const totalSubs = data.reduce((sum, pt) => sum + pt.submissions, 0);
+  const totalAi = data.reduce((sum, pt) => sum + pt.aiReviews, 0);
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-[#5E645F] dark:text-[#A0A5A1]">
@@ -227,7 +238,16 @@ export function ActivityBarChart({ data }: { data: ActivityTrendPoint[] }) {
         </span>
       </div>
 
-      <div className="flex h-44 items-end justify-between gap-1.5 overflow-x-auto pt-3">
+      <p className="sr-only">
+        Activity summary across {data.length} periods: {totalSubs} static
+        submissions and {totalAi} AI reviews.
+      </p>
+
+      <div
+        role="img"
+        aria-label={`Daily activity chart: ${totalSubs} static submissions and ${totalAi} AI reviews across ${data.length} periods`}
+        className="flex h-44 items-end justify-between gap-1.5 overflow-x-auto pt-3"
+      >
         {data.map((pt) => {
           const subPct = pt.submissions > 0 ? Math.max(8, Math.round((pt.submissions / maxCount) * 100)) : 0;
           const aiPct = pt.aiReviews > 0 ? Math.max(8, Math.round((pt.aiReviews / maxCount) * 100)) : 0;

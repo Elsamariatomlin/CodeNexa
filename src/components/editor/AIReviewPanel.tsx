@@ -145,6 +145,7 @@ export function AIReviewPanel({
             </label>
             <Select
               id={compact ? "ai-focus-modal" : "ai-focus-review"}
+              name={compact ? "aiFocusModal" : "aiFocus"}
               aria-label="AI review focus"
               value={focus}
               disabled={isBusy}
@@ -193,8 +194,13 @@ export function AIReviewPanel({
         </div>
 
         {/* Explicit User Consent Gate (Never transmits without opt-in) */}
-        <label className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-[#454B47] dark:text-[#A0A5A1]">
+        <label
+          htmlFor="ai-review-consent"
+          className="flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-[#454B47] dark:text-[#A0A5A1]"
+        >
           <input
+            id="ai-review-consent"
+            name="aiReviewConsent"
             type="checkbox"
             checked={consentGranted}
             onChange={(e) => onConsentChange(e.target.checked)}

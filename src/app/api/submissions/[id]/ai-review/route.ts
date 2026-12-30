@@ -24,9 +24,12 @@ import {
   AI_BURST_RATE_LIMIT,
   AI_BURST_RATE_WINDOW_MS,
 } from "@/lib/security/rateLimit";
+import { verifySameOrigin } from "@/lib/security/origin";
 import { AiReviewRow, Json } from "@/types/database";
 
 export const runtime = "nodejs";
+
+const MAX_AI_REVIEW_REQUEST_BYTES = 16 * 1024; // 16 KB envelope guard for consent/options payload
 
 const STALE_PENDING_TIMEOUT_MS = 60_000;
 const DEFAULT_DAILY_LIMIT_CACHE = new Map<number, RateLimiter>();
@@ -103,6 +106,14 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
+  const originCheck = verifySameOrigin(request);
+  if (!originCheck.ok) {
+    return NextResponse.json(
+      { error: "FORBIDDEN_ORIGIN", message: originCheck.reason },
+      { status: 403 }
+    );
+  }
+
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
       {
@@ -138,7 +149,24 @@ export async function POST(
     );
   }
 
-  // 2. Parse and validate request payload (explicit consent REQUIRED)
+  // 2. Parse and validate request payload (bounded size + explicit consent REQUIRED)
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader) {
+    const parsedLength = Number(contentLengthHeader);
+    if (
+      Number.isFinite(parsedLength) &&
+      parsedLength > MAX_AI_REVIEW_REQUEST_BYTES
+    ) {
+      return NextResponse.json(
+        {
+          error: "PAYLOAD_TOO_LARGE",
+          message: "AI review request payload exceeds the maximum allowed size.",
+        },
+        { status: 413 }
+      );
+    }
+  }
+
   let consentGranted = false;
   let consentVersion = DEFAULT_AI_CONSENT_VERSION;
   let focus: AIReviewFocus = "balanced";
@@ -146,6 +174,15 @@ export async function POST(
 
   try {
     const rawText = await request.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_AI_REVIEW_REQUEST_BYTES) {
+      return NextResponse.json(
+        {
+          error: "PAYLOAD_TOO_LARGE",
+          message: "AI review request payload exceeds the maximum allowed size.",
+        },
+        { status: 413 }
+      );
+    }
     if (!rawText.trim()) {
       return NextResponse.json(
         {
@@ -432,7 +469,7 @@ export async function POST(
       const staleCutoff = new Date(
         Date.now() - STALE_PENDING_TIMEOUT_MS
       ).toISOString();
-      await adminClient
+      const { error: staleResetErr } = await adminClient
         .from("ai_reviews")
         .update({
           status: "failed",
@@ -443,6 +480,12 @@ export async function POST(
         .eq("submission_id", verifiedActor.submissionId)
         .eq("status", "pending")
         .lt("created_at", staleCutoff);
+
+      if (staleResetErr) {
+        console.error("[ai-review] Failed to reset stale pending lock", {
+          code: staleResetErr.code ?? "UNKNOWN",
+        });
+      }
 
       lockAttempt = await tryInsertPending();
     }
@@ -512,7 +555,7 @@ export async function POST(
   });
 
   if (!outcome.ok) {
-    await adminClient
+    const { error: failUpdateErr } = await adminClient
       .from("ai_reviews")
       .update({
         status: "failed",
@@ -523,6 +566,12 @@ export async function POST(
       .eq("id", pendingRowId)
       .eq("user_id", verifiedActor.userId)
       .eq("submission_id", verifiedActor.submissionId);
+
+    if (failUpdateErr) {
+      console.error("[ai-review] Failed to mark AI review attempt as failed", {
+        code: failUpdateErr.code ?? "UNKNOWN",
+      });
+    }
 
     return NextResponse.json(
       {
@@ -561,8 +610,11 @@ export async function POST(
     .eq("submission_id", verifiedActor.submissionId);
 
   if (updateError) {
+    console.error("[ai-review] Failed to persist completed AI review", {
+      code: updateError.code ?? "UNKNOWN",
+    });
     // Best-effort release of the pending concurrency slot on DB write failure
-    await adminClient
+    const { error: releaseErr } = await adminClient
       .from("ai_reviews")
       .update({
         status: "failed",
@@ -572,6 +624,12 @@ export async function POST(
       .eq("id", pendingRowId)
       .eq("user_id", verifiedActor.userId)
       .eq("submission_id", verifiedActor.submissionId);
+
+    if (releaseErr) {
+      console.error("[ai-review] Failed to release pending concurrency slot", {
+        code: releaseErr.code ?? "UNKNOWN",
+      });
+    }
 
     return NextResponse.json(
       {
@@ -584,30 +642,45 @@ export async function POST(
   }
 
   // 11. Sync relational AI findings (source = 'ai') without ever touching source = 'static'
+  let findingsSynced = true;
   if (verifiedActor.reviewId) {
-    await adminClient
+    const { error: deleteErr } = await adminClient
       .from("review_findings")
       .delete()
       .eq("review_id", verifiedActor.reviewId)
       .eq("source", "ai");
 
-    if (aiReview.findings.length > 0) {
-      await adminClient.from("review_findings").insert(
-        aiReview.findings.map((f) => ({
-          review_id: verifiedActor.reviewId!,
-          severity: mapAiSeverityForReviewFindings(f),
-          issue: f.title,
-          explanation: f.explanation,
-          suggested_fix: f.suggestedFix ?? null,
-          file_name: f.fileName,
-          line_number: f.line,
-          column_number: 1,
-          rule_id: `AI-${f.category.toUpperCase()}`,
-          source: "ai" as const,
-          confidence: f.confidence,
-          category: f.category,
-        }))
-      );
+    if (deleteErr) {
+      findingsSynced = false;
+      console.error("[ai-review] Failed to clear previous AI review_findings", {
+        code: deleteErr.code ?? "UNKNOWN",
+      });
+    } else if (aiReview.findings.length > 0) {
+      const { error: insertErr } = await adminClient
+        .from("review_findings")
+        .insert(
+          aiReview.findings.map((f) => ({
+            review_id: verifiedActor.reviewId!,
+            severity: mapAiSeverityForReviewFindings(f),
+            issue: f.title,
+            explanation: f.explanation,
+            suggested_fix: f.suggestedFix ?? null,
+            file_name: f.fileName,
+            line_number: f.line,
+            column_number: 1,
+            rule_id: `AI-${f.category.toUpperCase()}`,
+            source: "ai" as const,
+            confidence: f.confidence,
+            category: f.category,
+          }))
+        );
+
+      if (insertErr) {
+        findingsSynced = false;
+        console.error("[ai-review] Failed to insert AI review_findings", {
+          code: insertErr.code ?? "UNKNOWN",
+        });
+      }
     }
   }
 
@@ -616,6 +689,7 @@ export async function POST(
       submissionId: verifiedActor.submissionId,
       aiReviewId: pendingRowId,
       cached: false,
+      findingsSynced,
       aiReview,
     },
     { status: 200, headers: rateHeaders }
